@@ -7,6 +7,9 @@ import { HEX_DIRECTIONS, hexLine, sameHex, type Hex } from "./hex.js";
 import { ARENA_MAPS, type ArenaMap, type ArenaMapKey } from "./maps.js";
 import { UNIT_STATS, type ArenaUnitKind, type UnitStats } from "./units.js";
 import type { ArenaLogEntry } from "./events.js";
+import type { ArenaBoss } from "./boss.js";
+import { ARENA_EFFECTS } from "../arena-classes.js";
+import { BOSS_RULES } from "./bosses/index.js";
 
 // ---------------------------------------------------------------- the state
 
@@ -80,6 +83,8 @@ export interface ArenaUnit {
    * from an NPC is one too (turns.ts summon). Absent on every unit before.
    */
   npc?: true;
+  /** 2026-12-17 (arena bosses): the last round burning ground hurt this unit (once a round). */
+  burned?: number;
 }
 
 /**
@@ -155,6 +160,10 @@ export interface ArenaState {
   /** Arena v2: one more move granted this turn (Dash: a walk at its speed; Blink: a jump within `reach`, in sight). */
   extraMove?: { how: string; reach?: number };
   units: ArenaUnit[];
+  /** 2026-12-17: the map's boss (boss.ts). Absent: an arena started without one, and every arena from before. */
+  boss?: ArenaBoss;
+  /** 2026-12-17: the last round, when it isn't ARENA_LIMITS.roundLimit (a boss's arrival adds BOSS_CLOCK). */
+  roundLimit?: number;
   /** The initiative roll, by unit number: each d20 and each bonus. */
   init: { faces: number[]; mods: number[] };
   /** The last ARENA_LIMITS.logMax entries, oldest first. */
@@ -173,6 +182,21 @@ export const cloneArena = (s: ArenaState): ArenaState => JSON.parse(JSON.stringi
 /** A unit's numbers: its kind's, with its own max HP when the party scaling gave it one (2026-12-11, `maxHp`). */
 export const statsOf = (u: Pick<ArenaUnit, "kind"> & { maxHp?: number }): UnitStats =>
   u.maxHp === undefined ? UNIT_STATS[u.kind] : { ...UNIT_STATS[u.kind], hp: u.maxHp };
+/**
+ * 2026-12-17 (the bosses): a unit's numbers as they stand in this arena now: statsOf, with what a boss's phase
+ * (BossRule.stats) and the effects on it (EffectDef.defense) change. Read it, not statsOf, wherever a fight's number is
+ * used. For every unit without such a change it is statsOf's own answer.
+ */
+export function statsIn(s: ArenaState, unit: number): UnitStats {
+  const u = s.units[unit];
+  let st = statsOf(u);
+  if (s.boss && s.boss.unit === unit) st = { ...st, ...BOSS_RULES[s.boss.kind].stats?.(s, s.boss) };
+  for (const e of u.effects ?? []) {
+    const d = ARENA_EFFECTS[e.kind]?.defense;
+    if (d) st = { ...st, defense: st.defense + d };
+  }
+  return st;
+}
 /** A unit's max HP (the health bars): its own `maxHp`, else its kind's; undefined for a kind nobody knows. */
 export const maxHpOf = (u: Pick<ArenaUnit, "kind"> & { maxHp?: number }): number | undefined =>
   u.maxHp ?? (UNIT_STATS as Record<string, UnitStats | undefined>)[u.kind]?.hp;

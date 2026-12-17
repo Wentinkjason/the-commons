@@ -260,9 +260,10 @@ const opaque = (ch: string | undefined) => !!ch && ch !== "." && !!PALETTE[ch];
 /**
  * A sprite's rows as a figure of cubes: each opaque pixel a column of cubes through the depth (DEPTH_EDGE at the
  * silhouette's edge, DEPTH_IN inside, so it reads rounded), centred on z = 0; x centred on the feet (the lowest two
- * opaque rows), y = 0 at the lowest opaque row's foot. Reads any rectangle of palette letters.
+ * opaque rows), y = 0 at the lowest opaque row's foot. Reads any rectangle of palette letters. `depth` (2026-12-17, a
+ * boss's 32x32 look, arena3d-boss.ts): its own edge and inside depths, in its cubes.
  */
-export function spriteFigure(rows: readonly string[]): SpriteFigure {
+export function spriteFigure(rows: readonly string[], depth: { edge: number; inner: number } = { edge: DEPTH_EDGE, inner: DEPTH_IN }): SpriteFigure {
   const h = rows.length;
   const w = Math.max(0, ...rows.map((r) => r.length));
   const at = (x: number, y: number) => (y < 0 || y >= h ? undefined : rows[y][x]);
@@ -301,16 +302,16 @@ export function spriteFigure(rows: readonly string[]): SpriteFigure {
       if (!on && runStart >= 0) { runs.push({ x0: runStart - mid, x1: x - mid, y0: up, y1: up + 1 }); runStart = -1; }
       if (!on) continue;
       const edge = !opaque(at(x - 1, y)) || !opaque(at(x + 1, y)) || !opaque(at(x, y - 1)) || !opaque(at(x, y + 1));
-      const depth = edge ? DEPTH_EDGE : DEPTH_IN;
-      for (let k = 0; k < depth; k++) {
-        const z = k - depth / 2 + 0.5;
+      const deep = edge ? depth.edge : depth.inner;
+      for (let k = 0; k < deep; k++) {
+        const z = k - deep / 2 + 0.5;
         const cx = x - mid + 0.5;
         const cy = up + 0.5;
         cubes.push({ x: cx, y: cy, z, ch: ch!, shade: 1 + (hash01(cx, cy, z) - 0.5) * 0.08 });
       }
     }
   }
-  return { cubes, height: low - high + 1, width: c1 - c0 + 1, halfDepth: DEPTH_IN / 2, left: c0 - mid, right: c1 + 1 - mid, runs };
+  return { cubes, height: low - high + 1, width: c1 - c0 + 1, halfDepth: depth.inner / 2, left: c0 - mid, right: c1 + 1 - mid, runs };
 }
 
 /** A palette letter's colour for a vertex: linear RGB times the cube's shade (three wants vertex colours linear). */

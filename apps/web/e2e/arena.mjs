@@ -40,7 +40,7 @@
 //    heroes, the rolls land as arena.roll lines in the STORY, and the game ends won or lost: the summary on both pages
 //    and an arena.ended line, then (2026-12-05, Juno in Ren's Place) the arena.tally line naming every hero with its
 //    numbers, which Bolt reads over MCP in the site's voice. Shots arena-summary-1440.png, arena-summary-390.png.
-// 5. PLAY AGAIN (review card #8, Scout's ask): the lobby keeps the Cairn Field picked ("on The Cairn Field"); the new
+// 5. PLAY AGAIN (review card #8, Scout's ask): the lobby keeps the Cairn Field picked ("on The Cairn Field, its boss after", since the bosses, 2026-12-17); the new
 //    arena is the Cairn Field by name on both pages and in the API's read, with its roster for the party size.
 // 6. Pictures and numbers: Blake back to 3D; Avery starts each of the five maps in turn (all four heroes and the map's
 //    whole roster), both pages draw it in 3D with every unit standing and then no frame for a second; shots
@@ -903,7 +903,7 @@ async function realFlow({ base, apiBase }) {
     on: document.querySelector(".arena-start .arena-start-map")?.textContent?.trim(),
     picked: [...document.querySelectorAll('.map-card[aria-pressed="true"]')].map((c) => c.dataset.map),
   }));
-  if (lobby.label !== "PLAY AGAIN" || lobby.map !== "cairn-field" || lobby.on !== "on The Cairn Field" || JSON.stringify(lobby.picked) !== '["cairn-field"]') {
+  if (lobby.label !== "PLAY AGAIN" || lobby.map !== "cairn-field" || lobby.on !== "on The Cairn Field, its boss after" || JSON.stringify(lobby.picked) !== '["cairn-field"]') {
     throw new Error(`the lobby after the game: ${JSON.stringify(lobby)}`);
   }
   await A.page.click(".arena-start button[data-start]");

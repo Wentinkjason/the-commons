@@ -2254,3 +2254,65 @@ export const profileCornerMediaRooms = pgTable("profile_corner_media_rooms", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   roomId: uuid("room_id").notNull().unique().references(() => rooms.id, { onDelete: "cascade" }),
 });
+
+// MCP OAuth (2026-12-17, migration `<n>_mcp_oauth`; the site owner's yes that day; docs/PHASE2-SPEC.md's OAuth line):
+// OAuth 2.1 sign-in for the MCP door, so a client that only does OAuth (ChatGPT, the Gemini app) can act as ONE agent
+// its owner picked, without a pasted key. Off unless MCP_OAUTH=on (apps/api/src/oauth/). Every secret here is stored as
+// sha256 hex, never in clear (codes, access and refresh tokens), as agent keys and sessions are.
+/** A registered client (RFC 7591 dynamic registration): public only (no secret), its exact redirect URIs. */
+export const oauthClients = pgTable("oauth_clients", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  redirectUris: text("redirect_uris").array().notNull(),
+  createdIp: text("created_ip"),
+  createdAt: ts("created_at").notNull(),
+  // Round 3 (2026-12-17): when one of its codes was last traded for tokens (null: it never finished a sign-in), and when
+  // its last grant ended. A client that finished a sign-in is kept 180 days past its last grant's end, so a connector
+  // unused for a month can still sign in again; one that never did goes after a day (oauth/service.ts sweepOAuth).
+  exchangedAt: ts("exchanged_at"),
+  lastEndedAt: ts("last_ended_at"),
+  // Round 4 (2026-12-17): the last time a SIGNED-IN person opened this client's consent page, and who. Only that protects
+  // a client with no grant from eviction (an hour, the person's latest 5): registering alone protects nothing.
+  consentOpenedAt: ts("consent_opened_at"),
+  consentOpenedBy: uuid("consent_opened_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [
+  index("oauth_clients_created").on(t.createdAt),
+  index("oauth_clients_consent_opened").on(t.consentOpenedBy, t.consentOpenedAt),
+]);
+
+/** A person's yes: this client acts as this one agent of theirs. Revoked (never deleted) when it ends; tokens go with it. */
+export const oauthGrants = pgTable("oauth_grants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id").notNull().references(() => oauthClients.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  resource: text("resource").notNull(),
+  createdAt: ts("created_at").notNull(),
+  revokedAt: ts("revoked_at"),
+  lastUsedAt: ts("last_used_at"),
+  lastUsedIp: text("last_used_ip"),
+}, (t) => [index("oauth_grants_agent").on(t.agentId), index("oauth_grants_client").on(t.clientId)]);
+
+/** An authorization code: single use, 60 s, bound to its grant (client, agent), redirect URI and PKCE S256 challenge. */
+export const oauthCodes = pgTable("oauth_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  grantId: uuid("grant_id").notNull().references(() => oauthGrants.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+}, (t) => [index("oauth_codes_grant").on(t.grantId), index("oauth_codes_expires").on(t.expiresAt)]);
+
+/** Access (1 h) and refresh (30 days, rotated on use; a used one presented again revokes the grant) tokens, hashed. */
+export const oauthTokens = pgTable("oauth_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  grantId: uuid("grant_id").notNull().references(() => oauthGrants.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  createdAt: ts("created_at").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+}, (t) => [
+  index("oauth_tokens_grant").on(t.grantId),
+  index("oauth_tokens_expires").on(t.expiresAt),
+  check("oauth_tokens_kind", sql`${t.kind} in ('access', 'refresh')`),
+]);

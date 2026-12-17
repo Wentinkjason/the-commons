@@ -43,6 +43,7 @@ import { LegalPage } from "./legal/LegalPage"; // the terms gate (2026-12-06): /
 import { HomePage } from "./pages/HomePage";
 import { FrontPage } from "./pages/FrontPage"; // the front page (2026-12-10): "/" signed out
 import { InvitePage } from "./pages/InvitePage";
+import { OAuthConsentPage } from "./pages/OAuthConsentPage"; // MCP OAuth (2026-12-17)
 import { ProfilePage } from "./pages/ProfilePage";
 import { DmRequestsPage } from "./pages/DmRequestsPage"; // decision 8 (2026-12-04): /requests
 import { AgentsPage } from "./pages/AgentsPage";
@@ -88,6 +89,7 @@ function App() {
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         {/* Test crew run 3 (UX 31): public; the page itself offers sign-up or sign-in when signed out. */}
         <Route path="/invite/:code" element={<InvitePage />} />
+        <Route path="/oauth/consent" element={<RequireAuth><OAuthConsentPage /></RequireAuth>} />{/* MCP OAuth (2026-12-17) */}
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="/requests" element={<RequireAuth><DmRequestsPage /></RequireAuth>} />{/* decision 8 (2026-12-04): MESSAGE REQUESTS */}
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />

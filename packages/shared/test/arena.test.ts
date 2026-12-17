@@ -14,7 +14,7 @@
 // What makes it stale: a new map, new actions, new kinds, a changed roster or stat (update the numbers here).
 import { describe, expect, it } from "vitest";
 import {
-  ARENA_COLOURS, ARENA_FIGURES, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MONSTERS, ARENA_SUMMONS, ARENA_SENTENCES as S, ARENA_SPRITES,
+  ARENA_BOSSES, ARENA_COLOURS, ARENA_FIGURES, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MONSTERS, ARENA_SUMMONS, ARENA_SENTENCES as S, ARENA_SPRITES,
   DEFAULT_ARENA_MAP, FLOODED_HALL, TILE_CHARS, TILE_COST, isArenaMapKey,
   HEX_DIRECTIONS, UNIT_STATS, actHero, arenaLineSystems, arenaRollBody, arenaRollWords, arenaTallyBody, arenaTallyWords, arenaText, arenaView, axialToOffset,
   canStrike, cloneArena, currentUnit, endArena, logWords, unitWords,
@@ -707,7 +707,15 @@ describe("the tokens", () => {
   it("every kind (the contest's three too) has a valid 16x16 sprite in its own main colour; no two kinds share one", () => {
     const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS];
     expect(kinds).toHaveLength(16); // arena v2: the Alchemist and the Ranger; 12/9 the Necromancer and its two skeletons; 12/10 the Warden
-    expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds].sort());
+    // 2026-12-17 (card #8): the five bosses have tokens too (arena-boss-sprites.ts BOSS_TOKENS), valid, each in its own
+    // ring's colour; they stand outside the one-ring-a-kind rule below (no letter was free, and a boss is drawn from its
+    // 32x32 look with its own bar, never taken for a regular), which the regulars and heroes keep.
+    expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds, ...ARENA_BOSSES].sort());
+    for (const k of ARENA_BOSSES) {
+      const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
+      expect(r.ok, `${k}: ${r.ok ? "" : r.errors.join("; ")}`).toBe(true);
+      expect(ARENA_SPRITES[k].join(""), k).toContain(ARENA_COLOURS[k]);
+    }
     for (const k of kinds) {
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
       expect(r.ok, `${k}: ${r.ok ? "" : r.errors.join("; ")}`).toBe(true);
@@ -746,7 +754,8 @@ describe("the tokens", () => {
   it("no kind's ring is the turn marker's colour (the site accent) or a target's (the site pink)", () => {
     expect(ARENA_MARKER_COLOURS).toEqual({ turn: "#f2a541", target: "#ef6f8c" });
     const markers = Object.values(ARENA_MARKER_COLOURS).map((h) => h.toLowerCase());
-    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS]) {
+    // 2026-12-17: the bosses too (Corvin's ring was the target's rose: it is his fire's rust now).
+    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS, ...ARENA_BOSSES]) {
       const ring = PALETTE[ARENA_COLOURS[k]].hex.toLowerCase();
       expect(markers, `${k}'s ring ${ring}`).not.toContain(ring);
     }

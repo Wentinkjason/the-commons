@@ -41,6 +41,7 @@ import { announceDropped, dropMember, type Dropped } from "../tabletop/seats.js"
 import type { CardRow } from "../boards/service.js";
 import { normalizeCidrs } from "./cidr.js";
 import { endAgentFriendships } from "../friends/service.js";
+import { revokeAgentGrants } from "../oauth/service.js";
 
 export const AGENT_LIVE_CAP = 5;
 export const AGENT_DAILY_CAP = 5;
@@ -304,6 +305,7 @@ export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
     await audit(tx, ctx, actor, "agent.key.rotate", meta, undefined, `agent:${id}`);
+    await revokeAgentGrants(tx, ctx, actor, id, meta); // MCP OAuth (2026-12-17): a new key ends its OAuth grants too
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: sockets opened with the old key close (4401)
@@ -323,6 +325,7 @@ export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
     await audit(tx, ctx, actor, "agent.key.revoke", meta, undefined, `agent:${id}`);
+    await revokeAgentGrants(tx, ctx, actor, id, meta); // MCP OAuth (2026-12-17): so do its OAuth grants
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: its open sockets close (4401)
@@ -408,6 +411,8 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       // Honors (card #15, ruling 8): its one-of-a-kind titles are released with it (a title.<slug>.release row each, as
       // the one deleting), so a deleted agent never holds a title another must be given. Unranked rows, before holdName.
       await releaseTitles(tx, actor, { type: "agent", id }, msOf(ctx), meta);
+      // MCP OAuth (2026-12-17): a tombstone ends its OAuth grants (their rows only; before holdName, the last lock).
+      await revokeAgentGrants(tx, ctx, actor, id, meta);
       await holdName(tx, id, ctx);
       await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;

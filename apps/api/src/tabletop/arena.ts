@@ -158,15 +158,22 @@ function npcsOfBody(raw: unknown): NpcPick[] | typeof NPC_FILL | undefined {
   return raw;
 }
 
+/** START's `boss` (2026-12-17, card #8): left out, the map's boss comes when the last monster falls; false, the fight as before it; else 400. */
+function bossOfBody(raw: unknown): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "boolean") throw new HttpError(400, A.bossWord);
+  return raw;
+}
+
 /**
- * POST /tables/:tid/arena {map?, npcs?}: start an arena on `map` (default the Flooded Hall) with the first five seats
+ * POST /tables/:tid/arena {map?, npcs?, boss?}: start an arena on `map` (default the Flooded Hall) with the first five seats
  * that picked a hero (people only), then (2026-12-10) the NPC heroes in the empty hero seats: `npcs` a list (one entry a
  * seat: a class or "auto"), "fill" (every empty seat auto: a balanced party), or left out (the last arena's NPCs, each
  * seated newcomer taking one's seat: packages/shared npcsAgain). Seated heroes and NPCs are at most five (409 partyFull).
  * At least one seated hero (409 noHeroes): an arena is played by somebody. An NPC first in the order plays at once.
  */
-export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: { map?: unknown; npcs?: unknown }, meta: RequestMeta): Promise<TableView> {
-  return writeTable(ctx, actor, ref, "post", meta, () => ({ map: mapOfBody(body.map), npcs: npcsOfBody(body.npcs) }), async (w, p) => {
+export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: { map?: unknown; npcs?: unknown; boss?: unknown }, meta: RequestMeta): Promise<TableView> {
+  return writeTable(ctx, actor, ref, "post", meta, () => ({ map: mapOfBody(body.map), npcs: npcsOfBody(body.npcs), boss: bossOfBody(body.boss) }), async (w, p) => {
     const t = w.s.table;
     if (!seatFor(w.s, w.actor) && !manages(w)) throw new HttpError(403, A.startWho);
     assertPlaying(t);
@@ -182,7 +189,7 @@ export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: 
     const s = startArena([
       ...heroes.map((x) => ({ kind: x.hero as HeroKind, name: x.characterName, member: { type: x.memberType, id: x.memberId } })),
       ...npcHeroes(npcs),
-    ], playRandomInt, p.map);
+    ], playRandomInt, p.map, { boss: p.boss });
     const added = driveOn(s, 1); // NPCs first in the order play at once
     const at = stamp(w.ctx);
     const [row] = await w.tx.insert(tableArenas).values({
@@ -225,8 +232,9 @@ export async function arenaMove(ctx: Ctx, actor: Actor, ref: TableRef, body: { t
     assertTurn(w.s.table.turnNumber, p.expectTurn);
     const before = row.state as ArenaState;
     const s = cloneArena(before);
-    refuse(moveHero(s, myHeroNow(s, w.actor), p.to));
-    return played(w, row, before, s, "arena.move");
+    refuse(moveHero(s, myHeroNow(s, w.actor), p.to, playRandomInt));
+    // 2026-12-17: a walk through a boss's fire can fell the hero and pass the turn; the NPCs next in the order then play.
+    return played(w, row, before, s, "arena.move", 0, driveOn(s, before.seq));
   });
 }
 

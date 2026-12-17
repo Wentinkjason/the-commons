@@ -35,9 +35,11 @@ import {
 } from "./service.js";
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
 import { HttpError } from "../errors.js";
-import { authenticateAgent, keysInUrl, KEY_IN_URL, mcpApiKey, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
+import { API_KEY_HEADER_PATHS, authenticateAgent, keysInUrl, KEY_IN_URL, mcpApiKey, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
 import type { AgentLimits } from "../core/limits.js";
 import { msClock, realClock, type Clock } from "../core/clock.js";
+import { OAUTH_OPEN_PATHS } from "../oauth/paths.js";
+import { OAUTH_SECRET_IN_URL, oauthSecretsInUrl, revokeLeakedOAuth } from "../oauth/service.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -101,6 +103,11 @@ export interface AccountsOptions {
    * before it keep signing up as they do; e2e/terms-and-delete.mjs turns it on).
    */
   termsGate?: boolean;
+  /**
+   * MCP OAuth (2026-12-17): on, an OAuth access token on /mcp is a credential (agents/auth.ts), and the OAuth endpoints
+   * that read no caller (oauth/routes.ts OAUTH_OPEN_PATHS: register, authorize, token) skip this hook's credential checks.
+   */
+  mcpOAuth?: boolean;
 }
 
 /** Decision 11: CHANGE PASSWORD's wrong-current-password limit, per person, and how many checks may run at once. */
@@ -199,14 +206,35 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       await revokeLeakedKeys(db, leaked, req.ip, opts.bus, badKeys, clocked);
       return reply.code(400).send({ error: KEY_IN_URL });
     }
+    // MCP OAuth, cold review 5: an access token, refresh token or code in one of OUR URLs leaked (a code belongs only in
+    // the client's redirect URL): the same kind of 400, and its connection ends. Flag off, nothing is looked at.
+    if (opts.mcpOAuth) {
+      const secrets = oauthSecretsInUrl(req.url);
+      if (secrets.length) {
+        // Round 3, item 6: as a leaked key's revoke, each agent's open waits and sockets hear it now (agent.access "key").
+        for (const agentId of await revokeLeakedOAuth(db, clocked, secrets, req.ip)) {
+          try {
+            await opts.bus?.publishAgentAccess({ agentId, reason: "key" });
+          } catch { /* the grant is dead in the database either way: the next request is 401 */ }
+        }
+        return reply.code(400).send({ error: OAUTH_SECRET_IN_URL });
+      }
+    }
     // M18 (outside review 2026-12-02): /ready likewise reads no bearer and no session; its own check reads the database.
     if (req.routeOptions.url === HEALTH_URL || req.routeOptions.url === READY_URL) return;
+    // MCP OAuth (2026-12-17): register, authorize and token read no caller (a client's own Authorization header there is
+    // no agent key), so neither a bearer nor a cookie is looked at. They exist only with the flag on.
+    if (opts.mcpOAuth && OAUTH_OPEN_PATHS.has(req.routeOptions.url ?? "")) return;
     const apiKey = mcpApiKey(req); // x-api-key, on /mcp only (2026-12-02)
     if (req.headers.authorization !== undefined || apiKey !== undefined) {
-      return authenticateAgent({ db, badKeys, limits: opts.agentLimits, now: clock }, req, reply, apiKey);
+      return authenticateAgent({ db, badKeys, limits: opts.agentLimits, now: clock, oauth: opts.mcpOAuth === true }, req, reply, apiKey);
     }
 
-    if (MUTATING.has(req.method) && req.headers[CSRF_HEADER] !== "1") {
+    // MCP OAuth (2026-12-17): with the flag on, /mcp with no credential and no cookie skips the CSRF rule (nothing
+    // ambient to forge) so requireAgent answers the 401 an OAuth client needs to find the metadata (WWW-Authenticate,
+    // oauth/routes.ts). Off, it is the people path's 403 as before.
+    const mcpBare = opts.mcpOAuth === true && API_KEY_HEADER_PATHS.has(req.routeOptions.url ?? "") && req.cookies[SESSION_COOKIE] === undefined;
+    if (MUTATING.has(req.method) && req.headers[CSRF_HEADER] !== "1" && !mcpBare) {
       return reply.code(403).send({ error: "Missing X-Commons header" });
     }
     const id = req.cookies[SESSION_COOKIE];
@@ -308,7 +336,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (gate.mode === "invite") limiter.refund(key);
         await endSockets(ended); // decision 11: the session this browser had before is gone
         setSessionCookie(reply, session.id);
-        return reply.code(201).send(toMe(user, termsGate));
+        return reply.code(201).send(toMe(user, termsGate, opts.mcpOAuth === true));
       } catch (err) {
         const counted = err instanceof HttpError && (err.message === INVITE_CODE_INVALID || err.status === 409); // M3
         if (gate.mode === "invite" && !counted) limiter.refund(key);
@@ -353,7 +381,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       totals.refund(req.ip, email); // H2: a login that worked gives its try back to the totals
       await endSockets(ended);
       setSessionCookie(reply, session.id);
-      return reply.code(200).send(toMe(user, termsGate));
+      return reply.code(200).send(toMe(user, termsGate, opts.mcpOAuth === true));
     },
   );
 
@@ -424,7 +452,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     return reply.code(204).send();
   });
 
-  app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!, termsGate));
+  app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!, termsGate, opts.mcpOAuth === true));
 
   // The terms gate (2026-12-06): the existing member's one-time box. People only: an agent's key is the hook's 403 (no
   // `agents` flag), and no MCP tool calls acceptTerms, so an agent can never agree for its owner. Answers Me.
@@ -434,7 +462,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       onRequest: requireActor,
       schema: { body: { type: "object", required: ["version"], additionalProperties: false, properties: { version: { type: "string" } } } },
     },
-    async (req) => toMe(await acceptTerms(db, req.actor!, req.body.version, { ip: req.ip }, clocked), termsGate),
+    async (req) => toMe(await acceptTerms(db, req.actor!, req.body.version, { ip: req.ip }, clocked), termsGate, opts.mcpOAuth === true),
   );
 
   app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null; profileVisibility?: string; links?: unknown[]; signature?: string | null; friendRequests?: string } }>(
@@ -497,7 +525,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (opts.bus && profileChanged(before, user)) {
           await publishMemberUpdated({ db, bus: opts.bus, names, now: clock }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
         }
-        return toMe(user, termsGate);
+        return toMe(user, termsGate, opts.mcpOAuth === true);
       });
     },
   );

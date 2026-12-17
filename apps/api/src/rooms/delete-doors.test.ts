@@ -441,6 +441,13 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/tables/:tid/arena/move": tableDoor("POST", "/arena/move", { to: { q: 1, r: 1 }, expectTurn: 1 }),
   "POST /api/v1/tables/:tid/arena/act": tableDoor("POST", "/arena/act", { action: "wait", expectTurn: 1 }),
   "POST /api/v1/tables/:tid/arena/end": peopleTableDoor("POST", "/arena/end"),
+  // Beta card #50 (2026-12-17): a map's real grid, no room in it; the owner, the member and the agent read it, and
+  // nothing in it names the deleted room.
+  "GET /api/v1/arena/maps/:map": async (w) => {
+    await noRoom((x) => x.o.req("GET", "arena/maps/flooded-hall"), 200)(w);
+    await noRoom((x) => x.p.req("GET", "arena/maps/flooded-hall"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "arena/maps/flooded-hall"), 200)(w);
+  },
   // Public rooms (2026-12-02, rooms/public.ts): the room was public when it was deleted. The switch is a room route;
   // joining is the unknown-room 404 for its old members and a stranger alike (no member row: the delete parked it).
   "PATCH /api/v1/rooms/:id": roomDoor("PATCH", (w) => `rooms/${w.roomId}`, () => ({ visibility: "private" })),

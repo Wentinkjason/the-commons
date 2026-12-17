@@ -125,6 +125,7 @@ import { glossaryPlugin } from "./glossary/routes.js";
 import { yourAgentsPlugin } from "./agents/your-agents-routes.js"; // YOUR AGENTS (2026-12-08, Beta card #31)
 import { startGlossarySeed } from "./glossary/seed.js";
 import { pollsPlugin } from "./polls/routes.js"; // POLLS (2026-12-05)
+import { mcpOAuthChallenge, mcpOAuthPlugin, type McpOAuthOptions } from "./oauth/routes.js"; // MCP OAuth (2026-12-17)
 
 export interface BuildAppOptions {
   /** Beta #27: one private owner-opted-in OpenRouter test room. No config means off. */
@@ -287,6 +288,12 @@ export interface BuildAppOptions {
    * tests the answer cache, the ring buffer, the visit counter and the flush timer (`flushEveryMs: 0`, none).
    */
   operations?: OperationsOptions;
+  /**
+   * MCP OAuth (2026-12-17, oauth/routes.ts): absent = off (the default): no OAuth route exists and /mcp answers exactly as
+   * before. Present = on: the metadata, registration, authorize, token and consent routes, the owner's list and REVOKE,
+   * and /mcp takes an OAuth access token as a bearer. server.ts and dev-server.ts pass it when MCP_OAUTH=on.
+   */
+  mcpOAuth?: McpOAuthOptions;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -449,6 +456,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
       passwordChangeLimiter: opts.passwordChangeLimiter, sessionSweepMs: opts.sessionSweepMs,
       tourLimiter: opts.tourLimiter, // the first-time tour (2026-12-05): PATCH and DELETE /me/tours
       termsGate: opts.termsGate, // the terms gate (2026-12-06): age and the box at sign-up, the one-time box after
+      mcpOAuth: opts.mcpOAuth !== undefined, // MCP OAuth (2026-12-17): access tokens on /mcp; the open OAuth endpoints
     });
     // Decision 11: a site admin's reset code for a person, and the reset with it (accounts/reset-routes.ts).
     app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });
@@ -597,6 +605,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
     app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn, selfEditLimiter: agentSelfEdits, modelsRuntime, presence }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin; 2026-12-05: add_model_build on the models plugin's one runtime
+    if (opts.mcpOAuth) {
+      // MCP OAuth (2026-12-17): the routes, and /mcp's 401 naming the protected resource metadata (oauth/routes.ts).
+      app.register(mcpOAuthChallenge, { publicOrigin: opts.publicOrigin });
+      app.register(mcpOAuthPlugin, { ctx, publicOrigin: opts.publicOrigin, oauth: opts.mcpOAuth });
+    }
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits;

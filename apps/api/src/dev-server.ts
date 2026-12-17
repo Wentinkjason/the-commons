@@ -30,6 +30,7 @@ import { HALF_USED_DISK, type FilesOptions } from "./files/runtime.js";
 import { LocalDiskStore } from "./files/local-store.js";
 import { modelsFromEnv, type ModelsOptions } from "./models/routes.js";
 import { SEAL_KEY_ENV, sealKeyFromEnv } from "./webhooks/seal.js";
+import { MCP_OAUTH_ENV, mcpOAuthFromEnv, type McpOAuthOptions } from "./oauth/routes.js";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
@@ -103,12 +104,23 @@ try {
 const operations = {
   machine: { diskPath: process.env.OPS_DISK_PATH?.trim() || dataDir, backupDir: process.env.BACKUP_STATUS_DIR?.trim() || undefined },
 };
+// MCP OAuth (2026-12-17): off unless MCP_OAUTH=on (oauth/routes.ts); here http loopback redirect URIs are accepted too.
+let mcpOAuth: McpOAuthOptions | undefined;
+try {
+  mcpOAuth = mcpOAuthFromEnv(process.env[MCP_OAUTH_ENV], true);
+} catch (err) {
+  console.error((err as Error).message);
+  await client.close().catch(() => undefined);
+  releaseLock();
+  process.exit(1);
+}
 const app = buildApp({
   db: pg as unknown as Db, signupMode, clock, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
   operations,
   // The terms gate (2026-12-06): on in production always (server.ts); here only with TERMS_GATE=on, so the browser checks
   // written before it keep signing up as they do (e2e/terms-and-delete.mjs turns it on).
   termsGate: process.env.TERMS_GATE === "on",
+  mcpOAuth,
 });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";

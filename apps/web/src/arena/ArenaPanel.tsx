@@ -28,13 +28,20 @@
 // see the NPC seats on AT THE TABLE, tagged NPC, with TAKE THIS SEAT (picks that class for them to sit as). While it plays,
 // an NPC is "NPC Cleric" on the strip, the units, the buttons, the unit card and the summary (arena-model.ts unitLabel);
 // the server plays its turns (tabletop/arena.ts driveOn), so its moves arrive with the next `game.state`.
+// THE BOSSES (2026-12-17, card #8; the owner: "I want the boss fights to feel like boss fights"): before START, a BOSS
+// switch beside the map picker (on by default, naming the map's boss; START sends it as `boss`); while it plays, the boss
+// bar under the turn strip (arena/BossBar.tsx: HP and its phase pips, its effects in words, its marks, the round of the
+// clock it brought, my MOVE cue), and a USE button first in the action bar when my hero stands on a prop it may use now
+// (legal.use: the engine's label).
 // What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useEffect, useRef, useState } from "react";
 import {
-  ARENA_ABILITIES, ARENA_COLOURS, ARENA_EFFECTS, ARENA_LIMITS, ARENA_MAPS, ARENA_SPRITES, HERO_CLASSES, PALETTE, UNIT_STATS, isActive,
-  isArenaMapKey, maxHpOf, unitKit, type ArenaAbilityOption, type ArenaMapKey, type HeroKind, type Room,
+  ARENA_ABILITIES, ARENA_COLOURS, ARENA_EFFECTS, ARENA_LIMITS, ARENA_MAPS, ARENA_SPRITES, BOSS_RULES, HERO_CLASSES, PALETTE, UNIT_STATS, isActive,
+  isArenaMapKey, maxHpOf, unitKit, type ArenaAbilityOption, type ArenaLegal, type ArenaMapKey, type ArenaView, type HeroKind, type Room,
   type RoomMember, type SeatMember, type TableView,
 } from "@commons/shared";
+import { BossBar } from "./BossBar"; // 2026-12-17 (card #8): the boss bar and the MOVE cue
+import { MAP_BOSS, bossName } from "./boss-model";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { NameCardButton } from "../components/NameCard";
@@ -89,9 +96,14 @@ export interface ArenaPanelProps {
   members: RoomMember[];
   /** GET /tables/:tid failed: its sentence (with TRY AGAIN). */
   loadError?: string;
+  /**
+   * 2026-12-17: my options from somewhere other than the page's own engine (myOptions): the boss fixtures' picture page
+   * (arena/boss-lab.tsx) hands its hand-made legal (a USE the merged engine will give). Never set in the app.
+   */
+  options?: (a: ArenaView, meId: string) => ArenaLegal | undefined;
 }
 
-export function ArenaPanel({ room, table, take, reload, meId, members, loadError }: ArenaPanelProps) {
+export function ArenaPanel({ room, table, take, reload, meId, members, loadError, options }: ArenaPanelProps) {
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [name, setName] = useState("");
@@ -102,6 +114,8 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   const [aim, setAim] = useState<{ key: string; turn: number; centre?: number }>();
   const [askEnd, setAskEnd] = useState(false);
   const [mapPick, setMapPick] = useState<ArenaMapKey>();
+  // 2026-12-17: START's BOSS switch, on by default (the API's default too: left out, a boss comes).
+  const [bossOn, setBossOn] = useState(true);
   // 2026-12-10: my NPC seats for START (undefined: the last arena's NPCs, as the API keeps them).
   const [npcDraft, setNpcDraft] = useState<NpcSeatPick[]>();
   const player = playerNames(members);
@@ -184,7 +198,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
 
   // ---------------------------------------------------------------- playing
   if (arena && (playing || holding)) {
-    const legal = playing ? myOptions(arena, meId) : undefined;
+    const legal = playing ? (options ?? myOptions)(arena, meId) : undefined;
     const mine = myUnit(arena, meId);
     const turn = arena.turn ?? { unit: -1, number: 0, moved: false };
     const holder = arena.units[turn.unit];
@@ -232,7 +246,9 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           <span className="strip-narrow" aria-hidden="true">{turnStrip(arena, player, true)}</span>
           {legal && <b className="your-turn">YOUR TURN</b>}
         </p>
+        <BossBar view={arena} {...(mine !== undefined ? { me: mine } : {})} {...(legal ? { legal } : {})} />
         <ArenaBoard
+          {...(mine !== undefined ? { me: mine } : {})}
           arena={arena} legal={aiming && legal ? { ...legal, moves: [], attack: aiming.targets, heal: [] } : legal} player={player} busy={!!busy}
           healing={!aiming && healing}
           onMove={(q, r) => run("move", () => api.arenaMove(tid, { to: { q, r }, expectTurn: turn.number }))}
@@ -258,6 +274,12 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
                 : kindStats?.moveName ? (turn.moved || !legal.moves.length ? `Now ${attackWord} or WAIT. That ends your turn.` : `${kindStats.moveName.toUpperCase()}: tap a lit hex (or skip it), then ${attackWord} or WAIT.`)
                 : turn.moved || !legal.moves.length ? "Now act: attack, an ability, heal or wait. That ends your turn." : "Move: tap a lit hex (or skip it), then act. The action ends your turn."}
             </p>
+            {/* 2026-12-17: the prop under my hero's feet, usable now (the engine's label): first, it's why you came. */}
+            {legal.use && (
+              <button type="button" className="btn pix arena-act boss-use" disabled={!!busy} onClick={() => void act("use")} data-act="use" data-prop={legal.use.key}>
+                USE: {legal.use.label.toUpperCase()}
+              </button>
+            )}
             {legal.attack.map((t) => (
               <button key={`a${t}`} type="button" className="btn pix arena-act" disabled={!!busy} onClick={() => void act("attack", t)} data-act="attack" data-target={t}>
                 {attackWord} {unitLabel(arena, t, player, false).toUpperCase()}
@@ -356,6 +378,16 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
         <p className="small muted arena-blurb">1 to {ARENA_LIMITS.heroesMax} heroes against monsters the server plays, on the map you pick. A turn: move, a bonus action, then attack, use an ability, heal or wait. Every class has its own abilities. The server rolls every die. About twenty minutes.</p>
       </div>
       <h4 className="pix arena-h4">PICK A MAP</h4>
+      {startable && (
+        <div className="boss-switch" role="group" aria-label="The map's boss">
+          <button type="button" className="btn btn-ghost pix" aria-pressed={bossOn} disabled={!!busy} onClick={() => setBossOn((b) => !b)} data-boss-switch={bossOn ? "on" : "off"}>
+            BOSS: {bossOn ? "ON" : "OFF"}
+          </button>
+          <span className="small boss-switch-words">
+            {MAP_BOSS[map] ? (bossOn ? `${bossName(MAP_BOSS[map])} comes when the last monster falls. Drawn by ${BOSS_RULES[MAP_BOSS[map]].author}.` : `No boss: the fight ends when the last monster falls.`) : ""}
+          </span>
+        </div>
+      )}
       <MapPicker value={map} onPick={setMapPick} disabled={!!busy} />
       <h4 className="pix arena-h4">{mySeat ? "YOUR HERO" : "PICK A HERO"}</h4>
       <div className="hero-cards" role="group" aria-label="Heroes">
@@ -443,10 +475,10 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       )}
       {startable && (
         <div className="arena-start">
-          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid, { map, npcs: npcsToSend(npcs) }))} data-start data-map={map}>
+          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid, { map, npcs: npcsToSend(npcs), boss: bossOn }))} data-start data-map={map} data-boss={bossOn ? "on" : "off"}>
             {arena ? "PLAY AGAIN" : "START THE ARENA"}
           </button>
-          <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}{npcsToSend(npcs).length > 0 && <span data-npc-count> with {npcsToSend(npcs).length} NPC{npcsToSend(npcs).length > 1 ? "s" : ""}</span>}</span>
+          <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}{npcsToSend(npcs).length > 0 && <span data-npc-count> with {npcsToSend(npcs).length} NPC{npcsToSend(npcs).length > 1 ? "s" : ""}</span>}{bossOn && MAP_BOSS[map] ? <span data-boss-word>, its boss after</span> : null}</span>
           {!heroes.length && <span className="small muted">Someone seated needs a hero first.</span>}
           {heroes.length > ARENA_LIMITS.heroesMax && <span className="small muted">The first {ARENA_LIMITS.heroesMax} seats with a hero play.</span>}
         </div>

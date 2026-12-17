@@ -17,6 +17,8 @@ import {
 } from "@commons/shared";
 import { statusLooks } from "./arena-anim";
 import { HEX_MIN, TILE_FILL, hexCenter, hexCorners, hexSizeFor, mapBox, unitLabel, type PlayerName } from "./arena-model";
+import { BossArt, isBossUnit } from "./BossArt"; // 2026-12-17 (card #8): a boss drawn big, under the units, taking no tap
+import type { HexMapBoss } from "./BossLayer"; // 2026-12-17 (card #8): the boss's marks, ground and props (its only hook here)
 
 /** A sprite's rows as rects (horizontal runs merged), inside a 16x16 box. */
 function SpriteRects({ rows }: { rows: readonly string[] }) {
@@ -71,9 +73,11 @@ export interface HexMapProps {
    * the box past HEX_MAX to fit both ways (arena-model.ts hexSizeFor); not given (the 3D board's hidden twin), as before.
    */
   fitHeight?: number;
+  /** 2026-12-17: the boss's layers (arena/BossLayer.tsx bossFlat): under the lit moves, over the units, each lit move's look. */
+  boss?: HexMapBoss;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, raiseGold, fitHeight }: HexMapProps) {
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, raiseGold, fitHeight, boss }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -135,19 +139,22 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
             );
           })}
         </g>
+        {boss?.under(at, size)}
         {/* My reachable hexes: each a button. */}
         {[...lit.values()].map((m) => {
           const c = at(m.q, m.r);
-          const label = `Move to q ${m.q}, r ${m.r}, ${m.cost} ${m.cost === 1 ? "step" : "steps"}${m.targets.length ? `, then in reach: ${m.targets.map((t) => unitLabel(arena, t, player, false)).join(", ")}` : ""}`;
+          const bl = boss?.lit(hexKey(m));
+          const label = `Move to q ${m.q}, r ${m.r}, ${m.cost} ${m.cost === 1 ? "step" : "steps"}${m.targets.length ? `, then in reach: ${m.targets.map((t) => unitLabel(arena, t, player, false)).join(", ")}` : ""}${bl?.words ?? ""}`;
           return (
             <polygon
-              key={`lit-${hexKey(m)}`} className={`lit${m.targets.length ? " lit-reach" : ""}`} points={hexCorners(c.x, c.y, size - 0.5)}
+              key={`lit-${hexKey(m)}`} className={`lit${m.targets.length ? " lit-reach" : ""}${bl ? ` ${bl.cls}` : ""}`} points={hexCorners(c.x, c.y, size - 0.5)}
               role="button" tabIndex={0} aria-label={label} aria-disabled={busy || undefined}
               data-hex={hexKey(m)} onClick={() => !busy && onMove?.(m.q, m.r)} onKeyDown={key(() => !busy && onMove?.(m.q, m.r))}
               {...focusOf(hexKey(m))}
             />
           );
         })}
+        <BossArt arena={arena} size={size} at={at} flash={flash} lit={[...lit.values()]} />
         {/*
           2026-12-10, the Warden's Resurrection: a fallen hero it could bring back this turn lies on its hex, dimmed, in a gold
           ring (FLAT draws no fallen unit otherwise); the RESURRECTION button names it.
@@ -192,9 +199,11 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
               {raising === i && <circle cx={c.x} cy={c.y} r={size * 0.7} className={`raise-ring${raiseStill ? " still" : ""}${raiseGold ? " gold" : ""}`} />}
               <polygon points={hexCorners(c.x, c.y, size - 4)} className="token-ring" stroke={PALETTE[ARENA_COLOURS[u.kind]].hex} />
               {looks[i].lifetap && <ellipse cx={c.x} cy={c.y + size * 0.5} rx={size * 0.42} ry={size * 0.12} className="lifetap-glow" data-lifetap />}
-              <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges">
-                <SpriteRects rows={ARENA_SPRITES[u.kind]} />
-              </svg>
+              {isBossUnit(u) ? <polygon points={hexCorners(c.x, c.y, size - 0.5)} className="boss-hit" /> /* its art: BossArt, under the units */ : (
+                <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges">
+                  <SpriteRects rows={ARENA_SPRITES[u.kind]} />
+                </svg>
+              )}
               {/* 2026-12-10, the Warden's: a Bubble (a pale sky dome over the token) and a Guard (a small silver shield at its side). */}
               {looks[i].bubble && <circle cx={c.x} cy={c.y - size * 0.06} r={size * 0.66} className="bubble-dome" data-bubble />}
               {looks[i].guarded && (
@@ -205,6 +214,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
             </g>
           );
         })}
+        {boss?.over(at, size)}
       </svg>
     </div>
   );

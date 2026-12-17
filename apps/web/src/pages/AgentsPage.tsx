@@ -63,6 +63,7 @@ import {
 import { GuidePicker, copyRefused, copyText } from "./ConnectGuides";
 import { OpenRouterPilot } from "./OpenRouterPilot";
 import { AgentWebhook, type SecretGate } from "./AgentWebhook"; // WEBHOOK-SPEC W2
+import { AgentOAuth } from "./AgentOAuth"; // MCP OAuth (2026-12-17)
 import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
 import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles (2026-12-02): the agent's signature
@@ -505,6 +506,8 @@ function AgentCard({
       </div>
       {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
       <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
+      {/* MCP OAuth (2026-12-17): apps signed in as this agent, each with REVOKE (nothing drawn when there are none). */}
+      <AgentOAuth agentId={agent.id} rev={rev} />
       </div>}
       <div className="agent-foot">
       {error && <div className="form-error" role="alert">{error}</div>}

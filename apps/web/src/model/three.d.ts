@@ -34,8 +34,11 @@ declare module "three" {
   export const NearestFilter: number;
   export const LinearMipmapLinearFilter: number;
   export const RepeatWrapping: number;
+  // 2026-12-17 (card #8, the boss's hazard stripes, arena/boss3d.ts): Texture.repeat, MeshBasicMaterial's map and
+  // Object3D.renderOrder, and depthTest (the danger rims drawn through figures), each checked against node_modules/three/src 0.187.
   export class Texture {
     wrapS: number; wrapT: number; magFilter: number; minFilter: number;
+    repeat: Vector2;
     generateMipmaps: boolean;
     needsUpdate: boolean;
     dispose(): void;
@@ -112,6 +115,7 @@ declare module "three" {
     scale: Vector3;
     visible: boolean;
     frustumCulled: boolean;
+    renderOrder: number;
     castShadow: boolean;
     receiveShadow: boolean;
     userData: Record<string, unknown>;
@@ -169,7 +173,7 @@ declare module "three" {
   }
   export class MeshLambertMaterial extends Material { constructor(p?: { color?: number; vertexColors?: boolean; map?: Texture | null }); }
   export class MeshBasicMaterial extends Material {
-    constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean; toneMapped?: boolean; blending?: number });
+    constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean; toneMapped?: boolean; blending?: number; map?: Texture | null; depthTest?: boolean });
   }
   export class Mesh extends Object3D {
     constructor(g?: BufferGeometry, m?: Material);

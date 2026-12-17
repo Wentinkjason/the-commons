@@ -96,8 +96,9 @@ export function checkPassword(password: string) {
 /**
  * GET /me's view of my own row. `termsGate` (the site's terms gate, on in production): when on and my stored terms
  * version isn't TERMS_VERSION, `termsNeeded` tells the web to show the one-time box (docs/TERMS-AND-DELETE-SPEC.md).
+ * `mcpOAuth` (MCP_OAUTH=on): said only when on, so the web never asks for OAuth's routes while they don't exist.
  */
-export function toMe(u: UserRow, termsGate = false): Me {
+export function toMe(u: UserRow, termsGate = false, mcpOAuth = false): Me {
   return {
     id: u.id,
     email: u.email,
@@ -114,6 +115,7 @@ export function toMe(u: UserRow, termsGate = false): Me {
     friendRequests: u.friendRequests === "everyone" || u.friendRequests === "nobody" ? u.friendRequests : "rooms", // FRIENDS (2026-12-06)
     ...(u.termsVersion && u.termsAcceptedAt ? { terms: { version: u.termsVersion, acceptedAt: u.termsAcceptedAt.toISOString() } } : {}),
     ...(termsGate && u.termsVersion !== TERMS_VERSION ? { termsNeeded: true as const } : {}),
+    ...(mcpOAuth ? { mcpOAuth: true as const } : {}),
   };
 }
 

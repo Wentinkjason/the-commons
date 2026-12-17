@@ -37,8 +37,18 @@
 // animations, no fight camera); FLAT flashes a unit that's hit (not under reduced motion); and the UNIT CARD: hover a
 // unit (a mouse) or tap it (3D and FLAT) for its name, kind, HP with a bar, defence, attack, damage, reach and what is on
 // it; a tap elsewhere hides it, and it never takes a click (pointer-events: none), so moving and acting are as before.
+// The arena bosses (2026-12-17, card #8; the owner: "I want the boss fights to feel like boss fights"): the boss's marks,
+// ground and props on both boards (arena/BossLayer.tsx bossFlat for FLAT and the twin, boss3d.ts through the scene's
+// `boss`), the stage over the board (BossStage: the entrance's dim and line, a phase's banner and flash, the fall), each
+// beat from its log entry and shown when the 3D board reaches it, and the mark card (hover or tap a boss hex, 3D and
+// FLAT: its name, damage and how to dodge).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { hexKey } from "@commons/shared";
+import { bossLook, hexKey, isBossKind } from "@commons/shared";
+import { BossCardArt, bossCardLook } from "./BossArt";
+import { BossStage, MarkCard, STAGE_SHOW_MS, bossFlat, type StageShow } from "./BossLayer";
+import { groundCells, hexInfo, markCells, moveSafety, myDanger, propCells, type HexInfo } from "./boss-model";
+import { FLAT_LAND_MS, type StageEvent } from "./boss-anim";
+import { durationOf } from "./arena-anim";
 import { webgl2Available } from "../model/rules";
 import { ARENA_VIEW_KEY, browserStore, readBoardMode, writeBoardMode, type BoardMode } from "../games/view-pref";
 import type { Arena3D, Arena3DScene, Arena3DStats } from "./arena3d";
@@ -50,6 +60,11 @@ import { enterFullscreen, exitFullscreen, fullscreenAvailable, fullscreenElement
 import { useArenaWide } from "./arena-wide";
 
 type View3D = "off" | "starting" | "ready" | "none" | "lost";
+/** 2026-12-17: a boss banner stays this long before the next one takes its place. */
+const BANNER_READ_MS = 2600;
+const isBanner = (e: StageEvent) => e.beat === "coming" || e.beat === "rise" || e.beat === "phase" || e.beat === "fall";
+/** The boss's fall: its words are up at least this long before the finished arena's summary. */
+const FALL_READ_MS = 2400;
 type Act = Exclude<ArenaPick, { kind: "none" }>;
 
 /** What the board tells the browser check (and nothing in the app reads). */
@@ -100,10 +115,12 @@ export interface ArenaBoardProps extends HexMapProps {
    * screen with the board (Arena.css .arena-pane-body:fullscreen). Not given: the board alone.
    */
   fullHost?: RefObject<HTMLElement>;
+  /** 2026-12-17: my own hero's unit, on any turn (the boss's MOVE cue: a "!" on it while it stands in a mark). */
+  me?: number;
 }
 
 export function ArenaBoard(allProps: ArenaBoardProps) {
-  const { finale, onSettled, fullHost, ...props } = allProps;
+  const { finale, onSettled, fullHost, me: mine, ...props } = allProps;
   const { arena, legal, player, busy, onMove, onTarget, healing } = props;
   const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
   const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl, ARENA_VIEW_KEY));
@@ -125,6 +142,19 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   inspectRef.current = inspect;
   const [flash, setFlash] = useState<{ unit: number; n: number }>();
   const [raising, setRaising] = useState<{ unit: number; n: number; gold?: boolean }>();
+  // 2026-12-17, the boss: the stage's words (each from its log entry), FLAT's landing and shock, the mark card's hex.
+  const [shows, setShows] = useState<StageShow[]>([]);
+  const [stageClock, setStageClock] = useState(0);
+  const [landing, setLanding] = useState<StageEvent>();
+  const [shock, setShock] = useState<StageEvent>();
+  const [markAt, setMarkAt] = useState<{ q: number; r: number; x: number; y: number; pinned: boolean }>();
+  const onBossHex = (info: HexInfo | undefined, x: number, y: number, how: "hover" | "tap") => {
+    const h = info ? { q: Number(info.key.split(",")[0]), r: Number(info.key.split(",")[1]) } : undefined;
+    if (how === "tap") { setMarkAt(h ? { ...h, x, y, pinned: true } : undefined); return; }
+    setMarkAt((c) => (c?.pinned ? c : h ? { ...h, x, y, pinned: false } : undefined));
+  };
+  const onBossHexRef = useRef(onBossHex);
+  onBossHexRef.current = onBossHex;
   const [view3d, setView3d] = useState<View3D>("off");
   const [viewKey, setViewKey] = useState(0);
   const [top, setTop] = useState(false);
@@ -206,20 +236,35 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     })
     : [];
   const pendingKey = pending ? (pending.kind === "move" ? hexKey(pending) : arena.units[pending.unit] ? hexKey(arena.units[pending.unit]) : undefined) : undefined;
+  // 2026-12-17: the boss, for the 3D board (boss3d.ts): its marks, ground and props, my "!" and safe moves, a daze.
+  const boss = arena.boss;
+  const meUnit = mine ?? legal?.unit;
+  const cue = boss && arena.status === "playing" ? myDanger(arena, meUnit, legal) : undefined;
+  const bossUnit = boss?.unit !== undefined ? arena.units[boss.unit] : undefined;
+  const bossScene: Arena3DScene["boss"] = boss ? {
+    cells: markCells(boss).map((c) => ({ key: c.key, role: c.role, ...(c.dir !== undefined ? { dir: c.dir } : {}) })),
+    ground: groundCells(boss).map((g) => ({ key: g.key, kind: g.kind })),
+    props: propCells(boss).map((p) => ({ key: p.key, prop: p.prop, spent: p.spent })),
+    ...(cue ? { alarm: cue.unit, safe: [...moveSafety(legal, boss)].filter(([, v]) => v === "safe").map(([k]) => k) } : {}),
+    ...(bossUnit && !bossUnit.down && (bossUnit.effects ?? []).some((x) => x.kind === "dazed") ? { dazed: boss.unit } : {}),
+  } : undefined;
   // The scene as data, and a key of it: the board is shown again (one frame) only when something in it changed.
   const scene: Arena3DScene = {
     map: arena.map,
-    units: arena.units.map((u) => {
+    units: arena.units.map((u, i) => {
       // Arena v2's standing effects (by kind: arena-anim.ts statusLooks) and a monster's facing (facingOf, shared backHex).
       const st = statusLooks(u);
       const face = u.side === "monster" ? facingOf(u) : undefined;
       return {
         kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.maxHp !== undefined ? { maxHp: u.maxHp } : {}), ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
+        ...(isBossKind(u.kind) ? { look: bossLook(arena, i) } : {}), // 2026-12-17 (card #8): the look its 3D figure is built from
         ...(st.vanished ? { vanished: true } : {}), ...(st.shielded ? { shielded: true } : {}), ...(st.pinned ? { pinned: true } : {}),
         ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(st.lifetap ? { lifetap: true } : {}), ...(face ? { facing: face.dir } : {}),
         ...(st.bubble ? { bubble: true } : {}), ...(st.guarded ? { guarded: true } : {}), // 2026-12-10, the Warden's
+        ...(isBossKind(u.kind) && (u.effects ?? []).some((x) => x.kind === "dazed") ? { dazed: true } : {}), // 2026-12-17
       };
     }),
+    ...(bossScene ? { boss: bossScene } : {}),
     ...(arena.status === "playing" && arena.turn ? { now: arena.turn.unit } : {}),
     moves: (legal?.moves ?? []).map((m) => ({ q: m.q, r: m.r, reach: m.targets.length > 0 })),
     targets,
@@ -242,8 +287,42 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     playedTo.current = { id: a.id, n: Math.max(lastN, held && held.id === a.id ? held.n : 0) };
     board.current?.show(sceneRef.current, events);
     // FLAT: a unit that's hit flashes once (not under reduced motion).
-    const hit = [...events].reverse().find((e) => (e.kind === "melee" || e.kind === "shot") && e.outcome !== "miss");
-    if (hit && "target" in hit && !reducedRef.current) setFlash({ unit: hit.target, n: hit.n });
+    const hit = [...events].reverse().find((e): e is Extract<AnimEvent, { kind: "melee" | "shot" }> => (e.kind === "melee" || e.kind === "shot") && e.outcome !== "miss");
+    if (hit && !reducedRef.current) setFlash({ unit: hit.target, n: hit.n });
+    // 2026-12-17, the boss's beats: their words over the board when the 3D board reaches them in its queue (FLAT: at
+    // once); FLAT's landing and its shock ring at the boss (never under reduced motion: BossLayer draws neither).
+    const stages = events.filter((e): e is StageEvent => e.kind === "stage");
+    if (stages.length) {
+      const now = Date.now();
+      const offs = new Map<AnimEvent, number>();
+      if (board.current) { let t = 0; for (const e of events) { offs.set(e, t); t += durationOf(e, reducedRef.current); } }
+      // The banners follow each other in the log's order, each up long enough to read, across writes too (the entrance
+      // and the rise come in one write when the last regular falls on the round's last hero turn; a phase can come in
+      // the very next one): a banner starts no sooner than BANNER_READ_MS after the one before it started.
+      // The fall waits for nothing: its words come with its blow (the banners still queued are dropped), and the finished
+      // arena's board holds until they have been up FALL_READ_MS (the summary then; the panel's cap still stands).
+      const fall = stages.find((e) => e.beat === "fall");
+      if (fall) fallHold.current = now + (offs.get(fall) ?? 0) + FALL_READ_MS;
+      setShows((prev) => {
+        const live = prev.filter((s) => s.until > now && !(fall && isBanner(s.e) && s.from > now));
+        let next = fall ? 0 : Math.max(0, ...live.filter((s) => isBanner(s.e)).map((s) => s.from + BANNER_READ_MS));
+        const shown: StageShow[] = [];
+        for (const e of stages) {
+          const ms = STAGE_SHOW_MS[e.beat];
+          if (!ms) continue;
+          let from = now + (offs.get(e) ?? 0);
+          if (isBanner(e) && e.beat !== "fall") { from = Math.max(from, next); next = from + BANNER_READ_MS; }
+          shown.push({ e, from, until: from + ms });
+        }
+        return shown.length || fall ? [...live, ...shown] : prev;
+      });
+      if (!board.current) {
+        const land = [...stages].reverse().find((e) => e.beat === "land");
+        if (land) setLanding(land);
+        const shock = [...stages].reverse().find((e) => e.beat === "rise" || e.beat === "phase" || e.beat === "fall");
+        if (shock) setShock(shock);
+      }
+    }
     // FLAT, a raise (2026-12-09): a red ring flashes on its hex and the token fades in (under reduced motion: just there,
     // the ring for one beat).
     // 2026-12-10: a Warden's Resurrection (`rise`) the same, its ring gold.
@@ -255,6 +334,25 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     const t = setTimeout(() => setRaising(undefined), reducedRef.current ? 300 : 700);
     return () => clearTimeout(t);
   }, [raising]);
+  // 2026-12-17: the stage's words come and go on the clock (a timer to the next one's start or end, nothing idle).
+  useEffect(() => {
+    if (!shows.length) return;
+    const now = Date.now();
+    const next = Math.min(...shows.flatMap((s) => [s.from, s.until]).filter((t) => t > now));
+    if (!Number.isFinite(next)) { setShows([]); return; }
+    const t = setTimeout(() => setStageClock(Date.now()), next - now + 10);
+    return () => clearTimeout(t);
+  }, [shows, stageClock]);
+  useEffect(() => {
+    if (!landing) return;
+    const t = setTimeout(() => setLanding(undefined), FLAT_LAND_MS + 600);
+    return () => clearTimeout(t);
+  }, [landing]);
+  useEffect(() => {
+    if (!shock) return;
+    const t = setTimeout(() => setShock(undefined), 1000);
+    return () => clearTimeout(t);
+  }, [shock]);
   useEffect(() => {
     if (!flash) return;
     const t = setTimeout(() => setFlash(undefined), 500);
@@ -263,7 +361,12 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   // Card #23 (4): the finale. 3D: settled when the board has played what it was handed (onIdle); FLAT: after its flash;
   // reduced motion: at once. (The panel also gives up after FINALE_MAX_MS, and on any key or press.)
   const settledRef = useRef<(() => void) | undefined>();
-  settledRef.current = finale ? onSettled : undefined;
+  // 2026-12-17: a boss's fall holds the board until its words have been read (fallHold), then the summary.
+  const fallHold = useRef(0);
+  settledRef.current = finale && onSettled ? () => {
+    const wait = fallHold.current - Date.now();
+    if (wait > 0) setTimeout(() => onSettled(), wait); else onSettled();
+  } : undefined;
   useEffect(() => {
     if (!finale) return;
     if (reduced) { onSettled?.(); return; }
@@ -284,7 +387,40 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     return () => document.removeEventListener("pointerdown", off);
   }, [card?.pinned]);
   // The board switched: the card's place was the old board's.
-  useEffect(() => { setCard(undefined); }, [show3d]);
+  useEffect(() => { setCard(undefined); setMarkAt(undefined); }, [show3d]);
+  // 2026-12-17, the boss's mark card in 3D: the hex under a mouse, or under a tap that didn't drag (the board's own tap,
+  // a move or an attack, still happens: the card never takes a click). A pinned one goes on a press off the board.
+  const box3d = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box3d.current;
+    if (!el || !show3d || view3d !== "ready") return;
+    const infoAt = (x: number, y: number) => { const h = board.current?.hexAt(x, y); return h ? hexInfo(arenaRef.current.boss, h) : undefined; };
+    let down: { x: number; y: number } | undefined;
+    let shown = false;
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.buttons) return;
+      const i = infoAt(e.clientX, e.clientY);
+      if (i || shown) onBossHexRef.current(i, e.clientX, e.clientY, "hover");
+      shown = !!i;
+    };
+    const press = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const lift = (e: PointerEvent) => {
+      const d = down;
+      down = undefined;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
+      onBossHexRef.current(infoAt(e.clientX, e.clientY), e.clientX, e.clientY, "tap");
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerdown", press);
+    el.addEventListener("pointerup", lift);
+    return () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerdown", press); el.removeEventListener("pointerup", lift); };
+  }, [show3d, view3d]);
+  useEffect(() => {
+    if (!markAt?.pinned) return;
+    const off = (e: PointerEvent) => { if (!boardRef.current?.contains(e.target as Node)) setMarkAt(undefined); };
+    document.addEventListener("pointerdown", off);
+    return () => document.removeEventListener("pointerdown", off);
+  }, [markAt?.pinned]);
 
   // ---------------------------------------------------------------- FULL SCREEN and EXPAND (2026-12-09)
   const canFull = useMemo(() => fullscreenAvailable(), []);
@@ -386,18 +522,24 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
       {mode === "3d" && webgl && view3d === "none" && <p className="muted small arena-note">The 3D map wouldn't start here, so it's flat for now.</p>}
       {mode === "3d" && webgl && view3d === "lost" && <p className="muted small arena-note">The 3D map stopped (the device took its graphics back), so it's flat for now. Tap 3D to try again.</p>}
       {show3d ? (
-        <div className="arena3d">
+        <div className="arena3d" ref={box3d}>
           <canvas ref={canvasRef} className="arena3d-canvas" aria-hidden="true" key={viewKey} />
           {view3d === "starting" && <p className="arena3d-wait pix">SETTING UP THE MAP…</p>}
           {/* The flat map, visually hidden (the .sr-only clip, never display:none or aria-hidden): the keyboard's and a
               screen reader's way in, its focused hex ringed in 3D, and a live line saying each move. */}
           <div className="arena-sr" data-twin="flat">
-            <HexMap {...props} onFocusHex={setCursor} />
+            <HexMap {...props} onFocusHex={setCursor} boss={bossFlat({ view: arena, legal, me: meUnit, reduced: true })} />
             <p className="arena-said" aria-live="polite" data-said>{said}</p>
           </div>
         </div>
-      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} {...(raising ? { raising: raising.unit, raiseStill: reduced, ...(raising.gold ? { raiseGold: true } : {}) } : {})} fitHeight={fitH} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
-      {card && <UnitCard data={unitCard(arena, card.unit, player)} x={card.x} y={card.y} host={boardRef} />}
+      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} {...(raising ? { raising: raising.unit, raiseStill: reduced, ...(raising.gold ? { raiseGold: true } : {}) } : {})} fitHeight={fitH} onInspect={(u, x, y, how) => inspect(u, x, y, how)}
+        boss={bossFlat({ view: arena, legal, me: meUnit, reduced, ...(landing ? { landing } : {}), ...(shock ? { shock } : {}), onHex: (i, x, y, how) => onBossHexRef.current(i, x, y, how) })} />}
+      {card && <UnitCard data={unitCard(arena, card.unit, player)} art={bossCardLook(arena, card.unit)} x={card.x} y={card.y} host={boardRef} />}
+      {markAt && (() => { const info = hexInfo(arena.boss, markAt); return info ? <MarkCard info={info} x={markAt.x} y={markAt.y} host={boardRef} aside={!!card} /> : null; })()}
+      {boss && (() => {
+        const t = Date.now();
+        return <BossStage shows={shows.filter((s) => s.from <= t && s.until > t)} reduced={reduced} coming={boss.status === "coming"} top={(toolsRef.current?.offsetHeight ?? 52) + 8} />;
+      })()}
       {pending && show3d && (
         <div className="arena-confirm" role="group" aria-label="Confirm">
           <span className="arena-confirm-q">{ask}</span>
@@ -413,7 +555,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
  * The unit card: over the board at the pointer (kept inside the board), never taking a click (pointer-events: none, so a
  * lit hex or a target under it is still tapped). Its words are the unit's own numbers (arena-model.ts unitCard).
  */
-function UnitCard({ data, x, y, host }: { data: UnitCardData | undefined; x: number; y: number; host: RefObject<HTMLDivElement> }) {
+function UnitCard({ data, art, x, y, host }: { data: UnitCardData | undefined; art?: readonly string[]; x: number; y: number; host: RefObject<HTMLDivElement> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number }>();
   useLayoutEffect(() => {
@@ -432,6 +574,7 @@ function UnitCard({ data, x, y, host }: { data: UnitCardData | undefined; x: num
   return (
     <div ref={ref} className={`unit-card side-${data.side}`} role="note" aria-label={`${data.name}: ${data.hp} of ${data.max} HP`}
       data-unit-card={data.unit} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
+      {art && <BossCardArt rows={art} />}
       <div className="unit-card-head">
         <b className="unit-card-name">{data.name}</b>
         <span className="unit-card-kind pix">{data.kind.toUpperCase()}</span>

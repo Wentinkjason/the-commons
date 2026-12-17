@@ -7,10 +7,12 @@ import { currentUnit, isActive, mapOf, statsOf, unitHex, type ArenaState, type D
 import { isHeroKind } from "./units.js";
 import { log } from "./events.js";
 import { occupancy } from "./pathing.js";
-import { actionId, canStrike, crumble, heal, resurrect, strike, targetsFrom, walk } from "./combat.js";
+import { actionId, burn, canStrike, crumble, heal, resurrect, strike, targetsFrom, walk } from "./combat.js";
 import { activate, summon } from "./turns.js";
 import { actHero, moveHero } from "./hero-turn.js";
 import { legalFor } from "./legal.js";
+import { burningAt } from "./boss-state.js";
+import { bossBotTurn } from "./boss-bots.js";
 
 // ---------------------------------------------------------------- the engine's hands for the classes (arena v2)
 
@@ -26,8 +28,7 @@ function shoveTo(s: ArenaState, from: number, t: number): Hex | undefined {
 }
 
 /** The simple hero's move (the bots' base): only when nothing is in reach; to the first lit hex with a target, else nearer the nearest monster. */
-function simpleMove(s: ArenaState, me: number): void {
-  const legal = legalFor(s);
+export function simpleMove(s: ArenaState, me: number, legal = legalFor(s), draw?: Draw): void {
   if (!legal || legal.attack.length || !legal.moves.length) return;
   const withTarget = legal.moves.find((m) => m.targets.length);
   const monsters = s.units.flatMap((u, i) => (u.side === "monster" && isActive(u) ? [i] : []));
@@ -35,7 +36,7 @@ function simpleMove(s: ArenaState, me: number): void {
   const near = (h: Hex) => Math.min(...monsters.map((m) => hexDistance(h, s.units[m])));
   const to = withTarget ?? legal.moves.slice().sort((a, b) => near(a) - near(b) || a.cost - b.cost)[0];
   if (withTarget || near(to) < near(s.units[me])) {
-    const no = moveHero(s, me, to);
+    const no = moveHero(s, me, to, draw);
     if (no) throw new Error(`bot move: ${no}`);
   }
 }
@@ -75,6 +76,7 @@ export function engineApi(draw: Draw): ArenaApi {
       const from = unitHex(ua), to = unitHex(ub);
       ua.q = to.q; ua.r = to.r; ub.q = from.q; ub.r = from.r;
       log(s, { t: "swap", unit: a, other: b, from, to, ability, action: actionId(ability) });
+      for (const i of [a, b]) if (burningAt(s, s.units[i])) burn(s, i); // 2026-12-17: swapped into the fire
     },
     grantMove(s, how, reach) { s.extraMove = { how, ...(reach !== undefined ? { reach } : {}) }; },
     note(s, unit, ability, target) { log(s, { t: "ability", unit, ability, ...(target !== undefined ? { target } : {}), action: actionId(ability) }); },
@@ -85,9 +87,9 @@ export function engineApi(draw: Draw): ArenaApi {
     activate: (s, unit) => activate(s, unit, draw),
     crumble,
     legal: (s) => legalFor(s)!,
-    move(s, me, to) { const no = moveHero(s, me, to); if (no) throw new Error(`bot move: ${no}`); },
+    move(s, me, to) { const no = moveHero(s, me, to, draw); if (no) throw new Error(`bot move: ${no}`); },
     act(s, me, action, target) { const no = actHero(s, me, action, target, draw); if (no) throw new Error(`bot ${action}: ${no}`); },
-    simpleMove,
+    simpleMove: (s, me) => simpleMove(s, me, legalFor(s), draw),
     weakest: (s, ts) => ts.slice().sort((a, b) => s.units[a].hp - s.units[b].hp || a - b)[0],
   };
   return api;
@@ -98,11 +100,18 @@ export function playBotTurn(s: ArenaState, draw: Draw): void {
   const me = currentUnit(s);
   if (me === undefined || s.units[me].side !== "hero") return;
   const api = engineApi(draw);
+  // 2026-12-17: with a boss on the board (coming or up) the turn goes through one wrapper first (boss-bots.ts).
+  if (s.boss && (s.boss.status === "coming" || s.boss.status === "up")) return bossBotTurn(api, s, me, (a) => classTurn(a, s, me));
+  classTurn(api, s, me);
+}
+
+/** The class's own bot, or the simple hero for a kind with no class. */
+function classTurn(api: ArenaApi, s: ArenaState, me: number): void {
   const cls = isHeroKind(s.units[me].kind) ? HERO_CLASSES[s.units[me].kind as HeroKind] : undefined;
   if (cls) return cls.bot(api, s, me);
   // 2026-12-09: a unit with no class (a risen skeleton) plays the simple hero: move if nothing is in reach, then strike
   // the weakest in reach, else wait.
-  simpleMove(s, me);
+  api.simpleMove(s, me);
   const now = api.legal(s).attack;
   api.act(s, me, now.length ? "attack" : "wait", now.length ? api.weakest(s, now) : undefined);
 }

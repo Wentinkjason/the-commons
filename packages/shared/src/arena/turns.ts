@@ -9,10 +9,16 @@ import { ARENA_LIMITS, UNIT_STATS, type MonsterKind, type SummonKind } from "./u
 import { isActive, isSurvivor, unitHex, type ArenaHeroInput, type ArenaReason, type ArenaState, type ArenaStatus, type ArenaUnit, type Draw } from "./state.js";
 import { log } from "./events.js";
 import { occupancy, pathCosts, pathTo, speedOf, type PathNode } from "./pathing.js";
-import { actionId, canStrike, crumble, strike, targetsFrom, walk } from "./combat.js";
+import { actionId, burn, canStrike, crumble, strike, targetsFrom, walk } from "./combat.js";
+import { BOSS_CLOCK } from "./boss.js";
+import { burningAt, newBoss } from "./boss-state.js";
+import { bossComing, bossFell, bossRise, bossTurn } from "./boss-engine.js";
 
-/** Monster names: a kind met once is plain ("Ogre"); met more than once, numbered ("Goblin 1"). */
-function monsterNames(roster: readonly MonsterKind[]): string[] {
+/**
+ * Monster names: a kind met once is plain ("Ogre"); met more than once, numbered ("Goblin 1"). Exported from this file
+ * only (not arena/index.ts, whose names the golden test holds) for arena-map-grid.ts's roster (Beta card #50).
+ */
+export function monsterNames(roster: readonly MonsterKind[]): string[] {
   const seen = new Map<MonsterKind, number>();
   return roster.map((k) => {
     const n = (seen.get(k) ?? 0) + 1;
@@ -28,8 +34,10 @@ function monsterNames(roster: readonly MonsterKind[]): string[] {
  * bonus: higher first; ties heroes first, then the lower unit number), round 1, and the monsters before the first hero
  * already played (runMonsters). Throws on a party size outside 1..5 or a map that isn't one (the caller checks first: a
  * programming error, never a member's).
+ * 2026-12-17: `opts.boss`: the map's boss comes when the last regular falls (boss-engine.ts). Off unless asked for here:
+ * the API and the mock ask. `opts.breather`: a trial, asked for by the balance sim alone (boss.ts ArenaBoss.breather).
  */
-export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = DEFAULT_ARENA_MAP): ArenaState {
+export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = DEFAULT_ARENA_MAP, opts: { boss?: boolean; breather?: boolean } = {}): ArenaState {
   if (heroes.length < ARENA_LIMITS.heroesMin || heroes.length > ARENA_LIMITS.heroesMax) throw new Error(`arena: 1 to ${ARENA_LIMITS.heroesMax} heroes`);
   if (!isArenaMapKey(mapKey)) throw new Error("arena: no such map");
   const map = ARENA_MAPS[mapKey];
@@ -57,7 +65,7 @@ export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey
     || a - b);
   const s: ArenaState = {
     v: 1, map: mapKey, status: "playing", round: 1, order, at: 0, moved: false, turns: 0, units,
-    init: { faces, mods }, log: [], seq: 1,
+    init: { faces, mods }, log: [], seq: 1, ...(opts.boss ? { boss: newBoss(mapKey, opts.breather) } : {}),
   };
   log(s, { t: "start" });
   runMonsters(s, draw);
@@ -69,9 +77,13 @@ export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey
 /** Win or lose by who is still standing. */
 export function checkEnd(s: ArenaState): void {
   if (s.status !== "playing") return;
-  if (s.units.every((u) => u.side !== "monster" || !isActive(u))) finish(s, "won", "cleared");
+  const clear = s.units.every((u) => u.side !== "monster" || !isActive(u));
+  // 2026-12-17: with a boss still to come, the last regular's fall is its cue, never the win.
+  const boss = s.boss && (s.boss.status === "waiting" || s.boss.status === "coming");
+  if (clear && !boss) { bossFell(s); finish(s, "won", "cleared"); }
   // 2026-12-09: a summoned unit is never a survivor: the match ends when the last REAL hero is down, skeletons or not.
   else if (!s.units.some(isSurvivor)) finish(s, "lost", "fallen");
+  else if (clear && s.boss?.status === "waiting") bossComing(s);
 }
 
 // ---------------------------------------------------------------- a unit added mid-fight (2026-12-09)
@@ -150,19 +162,22 @@ export function endOfTurn(s: ArenaState, unit: number, draw: Draw): void {
     m.acts = (m.acts ?? 1) - 1;
     if (m.acts <= 0) crumble(s, i);
   });
+  if (burningAt(s, s.units[unit])) burn(s, unit); // 2026-12-17: its turn ended in the fire
 }
 
 export function finish(s: ArenaState, result: Exclude<ArenaStatus, "playing">, reason: ArenaReason): void {
   s.status = result;
   s.reason = reason;
+  if (s.boss) s.boss.marks = []; // 2026-12-17: nothing lands after the end
   log(s, { t: "end", result, reason });
 }
 
 /**
- * The turn passes to the next active unit in the order (past the last: round + 1; past round 20: lost on time). Every
+ * The turn passes to the next active unit in the order (past the last: round + 1, a boss that was coming rises; past the
+ * last round, 20 or 30 with a boss up: lost on time). Every
  * pass is one turn (s.turns), so the table's turn number moves and a stale move or action is refused.
  */
-export function nextTurn(s: ArenaState): void {
+export function nextTurn(s: ArenaState, draw: Draw): void {
   if (s.status !== "playing") return;
   // Arena v2: the turn that ends takes its own-turn effects with it (Pinned), and its bonus and extra move.
   const ending = s.units[s.order[s.at]];
@@ -194,13 +209,18 @@ export function nextTurn(s: ArenaState): void {
       });
       // 2026-12-10: a hero resurrected last round has its turns back from this one.
       for (const u of s.units) delete u.waking;
-      if (s.round > ARENA_LIMITS.roundLimit) {
-        s.round = ARENA_LIMITS.roundLimit;
+      // 2026-12-17: a boss that was coming rises now, and the clock gains its rounds first (so it comes even after the last).
+      const rising = s.boss?.status === "coming";
+      if (rising) s.roundLimit = (s.roundLimit ?? ARENA_LIMITS.roundLimit) + BOSS_CLOCK;
+      const limit = s.roundLimit ?? ARENA_LIMITS.roundLimit;
+      if (s.round > limit) {
+        s.round = limit;
         finish(s, "lost", "time");
         s.turns += 1;
         return;
       }
       log(s, { t: "round" });
+      if (rising) bossRise(s, draw);
     }
     const u = s.units[s.order[s.at]];
     if (isActive(u) && !u.waking) break; // a hero resurrected this round waits for the next
@@ -232,28 +252,30 @@ function beginTurn(s: ArenaState, unit: number): void {
 export function runMonsters(s: ArenaState, draw: Draw): void {
   for (let guard = 0; s.status === "playing" && guard < 10_000; guard++) {
     const u = s.order[s.at];
-    if (!isActive(s.units[u])) { nextTurn(s); continue; }
+    if (!isActive(s.units[u])) { nextTurn(s, draw); continue; }
     if (s.units[u].side === "hero") return;
-    monsterTurn(s, u, draw);
+    if (s.boss?.unit === u) bossTurn(s, draw);
+    else monsterTurn(s, u, draw);
     checkEnd(s);
-    nextTurn(s);
+    nextTurn(s, draw);
   }
 }
 
 /**
  * What a monster will do (the monster rule, without dice): its target, and where it walks first (null: it stays).
- * Exported for the tests and the text board; monsterTurn carries it out.
+ * Exported for the tests and the text board; monsterTurn carries it out. `avoid` (2026-12-17): hexes it neither enters nor
+ * stays on (a boss must not stand on the prop the heroes need).
  */
-export function monsterPlan(s: ArenaState, m: number): { target?: number; to: PathNode | null } {
+export function monsterPlan(s: ArenaState, m: number, avoid?: ReadonlySet<string>): { target?: number; to: PathNode | null } {
   const me = s.units[m];
   // Arena v2: a vanished hero isn't a monster's to go for (the owner's Vanish). 2026-12-11: the same rule walks a Borrow
   // Bones skeleton (a hero-side unit) toward the monsters (activate), so "heroes" here is the other side.
   const heroes = s.units.flatMap((u, i) => (u.side !== me.side && isActive(u)
     && !(me.side === "monster" && (u.effects ?? []).some((e) => ARENA_EFFECTS[e.kind]?.untargetable)) ? [i] : []));
   if (!heroes.length) return { to: null };
-  const costs = pathCosts(s, m);
+  const costs = pathCosts(s, m, Infinity, false, avoid);
   const occ = occupancy(s);
-  const endable = (k: string) => !occ.has(k) || occ.get(k) === m;
+  const endable = (k: string) => !avoid?.has(k) && (!occ.has(k) || occ.get(k) === m);
   // The cheapest attack position for each hero (a hex it may stand on, from which that hero is in its reach).
   let best: { target: number; node: PathNode } | undefined;
   for (const h of heroes) {
@@ -303,9 +325,11 @@ export function activate(s: ArenaState, unit: number, draw: Draw): void {
   if (s.status !== "playing" || !isActive(s.units[unit])) return;
   const plan = monsterPlan(s, unit);
   if (plan.to) walk(s, unit, plan.to);
+  if (!isActive(s.units[unit])) return; // 2026-12-17: the fire it walked through felled it
   const foes = targetsFrom(s, unit).sort((a, b) => s.units[a].hp - s.units[b].hp || a - b);
   if (foes.length) strike(s, unit, foes[0], draw);
   else log(s, { t: "wait", unit, action: "guard" });
+  if (burningAt(s, s.units[unit])) burn(s, unit); // 2026-12-17: its activation is its turn, and it ended in the fire
 }
 
 function monsterTurn(s: ArenaState, m: number, draw: Draw): void {

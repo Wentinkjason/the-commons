@@ -1,0 +1,14 @@
+/* The bosses drawn big (card #8, BossArt.tsx). The art takes no tap: a lit hex under it is still what a tap there meets,
+   and its outline is drawn again over the art (.lit-over, the lit hexes' own line; their fill stays under the art, where
+   over it the boss washed out); every token is drawn over the art. The boss's own token keeps its ring's line but not
+   its fill, nor a target's pink fill (they greyed and pinked the boss's feet); the target's dashed ring still pulses. */
+.hexmap .boss-art, .hexmap .boss-art * { pointer-events: none; }
+.hexmap .boss-look.flash { animation: arena-flash .45s ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .hexmap .boss-look.flash { animation: none; } }
+.hexmap .lit-over { fill: none; stroke: var(--accent); stroke-width: 2; }
+.hexmap .boss-hit { fill: transparent; stroke: none; }
+.hexmap .token:has(.boss-hit) .token-ring, .hexmap .token:has(.boss-hit) .token-hit { fill: none; }
+/* The unit card's picture of a boss: 64 px at its top left, the name beside it, the rest below (a 96 px picture on top
+   made the card tall enough to run under the board's tool row near the top of the map, 12/17's pictures). */
+.unit-card-art { float: left; margin: 0 8px 4px 0; }
+.unit-card:has(.unit-card-art) .unit-card-hp { clear: left; }

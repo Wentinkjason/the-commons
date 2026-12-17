@@ -32,6 +32,7 @@ import type { EventBus } from "../live/bus.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
 import type { AgentLimits } from "../core/limits.js";
 import { msOf, stamp, type Clock, type Clocked } from "../core/clock.js";
+import { looksLikeAccessToken, resolveAccessToken, revokeAgentGrants, touchGrant } from "../oauth/service.js";
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -134,6 +135,8 @@ export async function revokeLeakedKeys(
         .returning({ id: agents.id });
       if (!hit) return false; // rotated or revoked meanwhile: the leaked key was already dead
       await audit(tx, clock, { type: "agent", id: row.id }, "agent.key.revoke", { ip }, undefined, `agent:${row.id}`);
+      // MCP OAuth (2026-12-17): a key that died takes the agent's OAuth grants with it, as a rotate or revoke does.
+      await revokeAgentGrants(tx, clock, { type: "agent", id: row.id }, row.id, { ip });
       return true;
     });
     if (!done) continue;
@@ -185,6 +188,8 @@ export interface AgentAuthDeps {
   now?: Clock;
   /** A5a: every authenticated agent request is one call (callsPerAgentPerMin); absent = not counted (tests only). */
   limits?: AgentLimits;
+  /** MCP OAuth (2026-12-17): on /mcp only, a bearer shaped as an OAuth access token is looked up as one (oauth/service.ts). */
+  oauth?: boolean;
 }
 
 /**
@@ -229,6 +234,11 @@ async function checkAgentKey(
   if (header !== undefined) {
     const m = /^bearer +(\S+) *$/i.exec(header);
     if (apiKey !== undefined && apiKey !== m?.[1]) return reply.code(400).send({ error: TWO_KEYS });
+    // MCP OAuth (2026-12-17): with the flag on, an access token on /mcp (the one resource it is issued for) takes its own
+    // lookup; every check after it is the key's. Anywhere else it is no key shape: the one 401.
+    if (m && apiKey === undefined && deps.oauth && API_KEY_HEADER_PATHS.has(req.routeOptions.url ?? "") && looksLikeAccessToken(m[1])) {
+      return checkAccessToken(deps, req, reply, ip, bad, m[1]);
+    }
     if (!m || !looksLikeKey(m[1])) return bad();
     key = m[1];
   } else {
@@ -284,6 +294,45 @@ async function checkAgentKey(
     }
     return reply.code(403).send({ error: NOT_FOR_AGENTS });
   }
+}
+
+/**
+ * MCP OAuth (2026-12-17): the bearer path for an OAuth access token, in the key's order and with the key's answers: plain
+ * HTTP 400, unknown, expired, revoked, deleted or outside allowed_cidrs the one 401 (counted by the bad-key limiter),
+ * suspended 403; then the actor is exactly the grant's agent, req.reauth re-reads the token, one call is counted.
+ * Last use goes on the grant (the owner's list shows it), not on the key's columns.
+ */
+async function checkAccessToken(
+  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: () => FastifyReply, token: string,
+) {
+  if (!isSecureRequest(req)) return reply.code(400).send({ error: USE_HTTPS });
+  const clock = { now: deps.now };
+  const hit = await resolveAccessToken(deps.db, token, msOf(clock));
+  if (!hit || hit.agent.status === "deleted") return bad();
+  const row = hit.agent;
+  if (!ipAllowed(ip, row.allowedCidrs)) {
+    authRefusals.set(req, { agentId: row.id, why: "wrong_address" });
+    return bad();
+  }
+  if (row.status !== "active") {
+    authRefusals.set(req, { agentId: row.id, why: "suspended" });
+    deps.limits?.call(row.id);
+    return reply.code(403).send({ error: AGENT_SUSPENDED });
+  }
+  req.actor = { type: "agent", id: row.id };
+  req.user = null;
+  req.sessionId = null;
+  req.sessionExpiresAt = null;
+  req.reauth = async () => {
+    const again = await resolveAccessToken(deps.db, token, msOf(clock));
+    if (!again || again.agent.id !== row.id || again.agent.status === "deleted" || !ipAllowed(ip, again.agent.allowedCidrs)) {
+      throw new HttpError(401, INVALID_KEY);
+    }
+    if (again.agent.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
+  };
+  await touchGrant(deps.db, clock, hit.grant, ip);
+  deps.limits?.call(row.id);
+  if (req.routeOptions.config?.agents !== true) return reply.code(403).send({ error: NOT_FOR_AGENTS });
 }
 
 /** Run 3 (UX 24): a wrong verb on a path an agent may use with another. */

@@ -3,6 +3,7 @@
 // Arena v2 (2026-12-06): the hero classes are data (arena-classes.ts: stats, token, abilities, bonus action, bot rule);
 // the engine runs them. arena-classes.ts imports only types from the arena.
 import { ARENA_HEROES, HERO_CLASSES, type HeroKind } from "../arena-classes.js";
+import type { BossKind } from "./boss.js";
 
 // ---------------------------------------------------------------- heroes and monsters
 
@@ -17,7 +18,8 @@ export type MonsterKind = (typeof ARENA_MONSTERS)[number];
  */
 export const ARENA_SUMMONS = ["skeleton", "risen"] as const;
 export type SummonKind = (typeof ARENA_SUMMONS)[number];
-export type ArenaUnitKind = HeroKind | MonsterKind | SummonKind;
+/** 2026-12-17: BossKind, the one boss a map (boss.ts): never a roster's; it arrives when the last regular falls. */
+export type ArenaUnitKind = HeroKind | MonsterKind | SummonKind | BossKind;
 export const isHeroKind = (v: unknown): v is HeroKind => typeof v === "string" && (ARENA_HEROES as readonly string[]).includes(v);
 
 export interface UnitStats {
@@ -69,6 +71,13 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   // It goes down at 0 HP like any unit (no longer to the first blow), after its two claws, or with its caster.
   skeleton: { name: "Skeleton", role: "raised bones: on its raiser's turns it walks up to 5 hexes to a foe and claws it, then crumbles", hp: 4, speed: 5, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
   risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
+  // The bosses (2026-12-17, boss.ts; the crew's designs in Game Boss Design, HP solo: BOSS_HP_PER_HERO for each hero
+  // more). A phase's or an effect's change is BossRule.stats, read through statsIn. They act last: init is never rolled.
+  cairnking: { name: "The Cairn-King", role: "the boss of the Cairn Field: lanes of falling stone, and a charge the cairns can stop", hp: 14, speed: 3, defense: 13, attack: 5, damage: 4, reach: 1, init: 0, attackName: "Maul", attackAction: "maul" },
+  undertow: { name: "The Undertow", role: "the boss of the Flooded Hall: the tide on one shore, and a pull toward the water", hp: 18, speed: 2, defense: 13, attack: 4, damage: 3, reach: 2, init: 0, attackName: "Kelp Lash", attackAction: "lash" },
+  conductor: { name: "The Conductor", role: "the boss of the Last Stop: sweeps of the headlamp, marked a turn ahead", hp: 20, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: 0, attackName: "Ticket Punch", attackAction: "punch" },
+  bellfounder: { name: "The Bellfounder", role: "the boss of the Bellfounder's Floor: two notes, the rim and the hall", hp: 20, speed: 2, defense: 13, attack: 5, damage: 4, reach: 1, init: 0, attackName: "Hammer", attackAction: "hammer" },
+  corvin: { name: "Corvin the Arsonist", role: "the boss of the Ashen Stacks: fire down the aisles, ash after it", hp: 18, speed: 3, defense: 12, attack: 5, damage: 4, reach: 1, init: 0, attackName: "Torch", attackAction: "torch" },
 });
 
 /** Arena v2 (2026-12-06, the owner: "I need to expand it to five players"): 5 heroes, so up to 9 monsters. */

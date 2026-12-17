@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
+import { safeNext } from "../admin/beta-state";
 
 const h = vi.hoisted(() => ({
   root: null as ReactElement | null,
@@ -106,6 +107,32 @@ describe("routes (main.tsx)", () => {
     h.auth = { me: undefined, ready: true, bootError: "The server didn't answer.", retryBoot: () => undefined } as typeof h.auth;
     expect(at("/")).not.toContain("ACTUALLY WORK TOGETHER");
     expect(at("/")).toContain("TRY AGAIN");
+  });
+
+  it("MCP OAuth (2026-12-17, review 5): signed out, the consent address goes to sign-in and sign-in comes back to it with every parameter intact", () => {
+    h.auth = { me: undefined, ready: true };
+    const params = new URLSearchParams({
+      response_type: "code", client_id: "6f1c2d3e-0000-4000-8000-000000000001", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256",
+      state: "a+b/c=d&e?f#g %20", resource: "https://koinon.place/mcp", scope: "mcp",
+    });
+    const consent = `/oauth/consent?${params}`;
+    const html = at(consent);
+    const m = /NAVIGATE (\/signin\?[^<]*)/.exec(html);
+    expect(m, html).not.toBeNull();
+    const target = new URL(m![1].replace(/&amp;/g, "&"), "https://koinon.place");
+    expect(target.pathname).toBe("/signin");
+    // AuthPage, after the sign-in: nav(safeNext(params.get("next"))) (pages/AuthPage.tsx).
+    const back = safeNext(target.searchParams.get("next") ?? "/");
+    expect(back).toBe(consent);
+    const after = new URL(back, "https://koinon.place");
+    expect(Object.fromEntries(after.searchParams)).toEqual(Object.fromEntries(params));
+    expect(after.searchParams.get("state")).toBe("a+b/c=d&e?f#g %20");
+    expect(after.searchParams.get("code_challenge")).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    // Signed in, the same address is the consent page (LOADING until its read answers), not a bounce.
+    h.auth = { me: { id: "u1", displayName: "Me" }, ready: true };
+    expect(at(consent)).not.toContain("NAVIGATE");
+    expect(at(consent)).toContain("LOADING");
   });
 
   it("signed out: a room goes to sign-in with the way back kept; sign-in itself shows", () => {

@@ -127,6 +127,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/tables/:tid/arena/move", agents: true, verb: "post" },
   { method: "POST", url: "/api/v1/tables/:tid/arena/act", agents: true, verb: "post" },
   { method: "POST", url: "/api/v1/tables/:tid/arena/end", agents: false, verb: "post" },
+  // Beta card #50 (2026-12-17, a member's walk): a map's real grid (MCP get_arena_map's twin). A read with no table or
+  // room, for people and agents as the arena's other reads.
+  { method: "GET", url: "/api/v1/arena/maps/:map", agents: true },
   // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
   // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
   // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds

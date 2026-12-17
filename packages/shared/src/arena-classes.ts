@@ -17,6 +17,7 @@
 // map at 1 to 5 heroes), test/arena.test.ts (the sprites, the text board), test/arena-balance.test.ts (the sims).
 // What makes it stale: a class added or retuned (its entry and its tests), a new kind of effect hook (the engine reads
 // EffectDef's hooks in strike, canStrike and monsterPlan), the Necromancer (a unit added mid-fight: engine work).
+import { bossSpecialName } from "./arena/bosses/index.js"; // data only: the boss rules import types (and hex math) alone
 import type { ArenaLegal, ArenaState, ArenaUnit, Draw, Hex, SummonSpec, UnitStats } from "./arena.js";
 
 /** The heroes a seat may pick, in the cards' order. Adding a class: its key here AND its entry in HERO_CLASSES. */
@@ -185,6 +186,10 @@ export interface EffectDef {
    * giver instead (a miss or a block doesn't use it); then it is gone. No hexes change (not the Knight's Intercept).
    */
   takesHitFor?: true;
+  /** 2026-12-17 (the bosses): added to the holder's defence (Rattled, Ringing, Exposed), read through statsIn. */
+  defense?: number;
+  /** 2026-12-17: the holder's next turn goes by (Dazed): the boss engine skips it. */
+  skipsTurn?: true;
 }
 
 export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze({
@@ -201,6 +206,12 @@ export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze(
   // Guard sends the holder's next hit to the Warden until the Warden's next turn.
   bubble: { kind: "bubble", name: "bubbled (the bubble takes damage first)", lasts: "giver", absorbs: true },
   guarded: { kind: "guarded", name: "guarded (its next hit lands on its guard)", lasts: "giver", takesHitFor: true },
+  // The bosses' own (2026-12-17, card #8; arena/boss.ts): each lasts the boss's own turns.
+  dazed: { kind: "dazed", name: "DAZED (loses its next turn, armour down, heroes +2 to hit it)", lasts: "own", skipsTurn: true, toHitOn: 2 },
+  rattled: { kind: "rattled", name: "rattled (defence 2 lower)", lasts: "own", defense: -2 },
+  cracked: { kind: "cracked", name: "cracked (its armour is down)", lasts: "own" },
+  ringing: { kind: "ringing", name: "ringing (defence 4 lower)", lasts: "own", defense: -4 },
+  exposed: { kind: "exposed", name: "exposed (defence 2 lower)", lasts: "own", defense: -2 },
 });
 
 /** An area's catch: every active unit within `radius` of `centre`'s hex (`side`: that side only). */
@@ -786,7 +797,7 @@ export const ARENA_ABILITIES: Readonly<Record<string, AbilityDef & { cls: HeroKi
   ARENA_HEROES.flatMap((k) => HERO_CLASSES[k].abilities.map((a) => [a.key, { ...a, cls: k }])),
 ));
 export const ARENA_ABILITY_KEYS: readonly string[] = Object.freeze(Object.keys(ARENA_ABILITIES));
-/** An ability's name ("Raise Shield"), or the key back when there is none such. */
-export const abilityName = (key: string): string => ARENA_ABILITIES[key]?.name ?? key;
+/** An ability's name ("Raise Shield"), a boss's special's ("Cairnfall"), or the key back when there is none such. */
+export const abilityName = (key: string): string => ARENA_ABILITIES[key]?.name ?? bossSpecialName(key) ?? key;
 /** Silence an unused helper warning in strict builds (ready is kept for bots that check a cooldown without legal). */
 void ready;

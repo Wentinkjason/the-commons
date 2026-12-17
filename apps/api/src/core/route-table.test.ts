@@ -18,6 +18,7 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import { FILE_ROUTES } from "../files/routes.js";
 import { MODEL_ROUTES, isModelRoute } from "../models/routes.js";
+import { OAUTH_ROUTES } from "../oauth/routes.js";
 import { PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes, checkRouteTable, routeKey, type RouteRecord, type RouteRow } from "./route-table.js";
 
 let db: Db;
@@ -48,6 +49,18 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
   it("the real app: every route is a Phase 1-2 route or has a row; every row has its route and its flag", () => {
     const routes = appRoutes(app).filter((r) => r.url !== PROBE);
     expect(checkRouteTable(routes, ROUTE_TABLE)).toEqual([]);
+  });
+
+  it("MCP OAuth (2026-12-17): its routes exist only with the flag on, each with its OAUTH_ROUTES row and flag", async () => {
+    const served = new Set(appRoutes(app).map(routeKey));
+    for (const r of OAUTH_ROUTES) expect(served.has(routeKey(r)), routeKey(r)).toBe(false);
+    const on = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000), mcpOAuth: { sweepMs: 0 } });
+    try {
+      await on.ready();
+      expect(checkRouteTable(appRoutes(on), [...ROUTE_TABLE, ...OAUTH_ROUTES])).toEqual([]);
+    } finally {
+      await on.close();
+    }
   });
 
   it("M1's rows (2026-12-05): the invite list and REVOKE are people only and ask no verb", () => {

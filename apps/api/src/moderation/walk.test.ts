@@ -178,6 +178,8 @@ const ALLOWED: Record<string, Call> = {
     expect(week.statusCode, week.body).toBe(200);
     return w.m.req("GET", "games/leaderboard");
   },
+  // Beta card #50 (2026-12-17): a map's real grid, no room's, and a read: a muted person still reads it (as get_arena_map).
+  "GET /api/v1/arena/maps/:map": (w) => w.m.req("GET", "arena/maps/cairn-field"),
   // Every message rings (2026-12-05, rooms/notify.ts): what rings my own bell, or wakes my own agent, says nothing in the
   // room; a muted person keeps setting it, as they keep marking read.
   "PUT /api/v1/rooms/:id/notify": (w) => w.m.req("PUT", `rooms/${w.roomId}/notify`, { notify: "mentions" }),

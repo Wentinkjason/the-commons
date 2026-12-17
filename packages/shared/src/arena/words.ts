@@ -3,18 +3,23 @@
 import type { SeatMember } from "../play.js";
 import { ARENA_EFFECTS, abilityName } from "../arena-classes.js";
 import type { Hex } from "./hex.js";
-import { ARENA_LIMITS, UNIT_STATS } from "./units.js";
+import { UNIT_STATS } from "./units.js";
+import { isBossKind } from "./boss.js";
 import { npcLabel, type ArenaSide, type ArenaState, type ArenaUnit } from "./state.js";
 import type { ArenaLogEntry } from "./events.js";
+import type { ArenaMark } from "./boss.js";
 
 // ---------------------------------------------------------------- words
 
-/** A unit's letter on the text board: heroes A to D, monsters 1 to 7. */
+/** A boss's letter on the text board (2026-12-17): no tile's character, no hero's, monster's or summon's. */
+export const BOSS_LETTER = "@";
+/** A unit's letter on the text board: heroes A to D, monsters 1 to 7, a boss @. */
 export function unitLetter(s: Pick<ArenaState, "units">, i: number): string {
   const u = s.units[i];
   // 2026-12-09: a unit added mid-fight takes the next of S to Z (then s to z) in the order they rose; heroes and
   // monsters keep their letters and numbers (summons come after them all).
   if (u.summon) return SUMMON_LETTERS[s.units.slice(0, i).filter((x) => x.summon).length] ?? "?";
+  if (isBossKind(u.kind)) return BOSS_LETTER;
   if (u.side === "hero") return String.fromCharCode(65 + i);
   return String(i - s.units.filter((x) => x.side === "hero" && !x.summon).length + 1);
 }
@@ -193,6 +198,21 @@ export function arenaTallyWords(t: ArenaTallyFacts, units?: readonly ArenaUnitNa
   return `Round ${t.round}. ${heroes.join(" · ")}`;
 }
 
+/** A mark in words: its special, its hexes, what ends its lane, when it lands. */
+export function markWords(m: ArenaMark, boss: string): string {
+  return `${abilityName(m.kind)} marked: ${m.hexes.map(hexText).join(" ")}${m.stop ? `; stops at ${hexText(m.stop)}${m.crash ? " (nobody in the way: it crashes there)" : ""}` : ""}; lands at the start of ${boss}'s next turn`;
+}
+
+/** Damage or healing without a roll, in words: the boss's crash, its healing, burning ground, a special that doesn't roll. */
+function harmWords(s: Pick<ArenaState, "units">, e: Extract<ArenaLogEntry, { t: "harm" }>): string {
+  const who = plainName(s, e.unit);
+  if (e.amount < 0) return `${who} healed ${-e.amount}: ${e.hp} HP.`;
+  const cause = abilityName(e.cause);
+  if (!e.amount && e.block !== undefined) return `${cause} on ${who}: blocked by a raised shield (shield roll ${e.block}).`;
+  const how = `${e.block !== undefined ? ` (shield roll ${e.block}: not blocked)` : ""}${e.absorbed ? ` (a bubble took ${e.absorbed})` : ""}${e.meant !== undefined ? ` (meant for ${plainName(s, e.meant)}: guarded)` : ""}`;
+  return `${who} took ${e.amount} from ${cause}${how}: ${e.hp} HP left.`;
+}
+
 /** One log entry in words (the text board's "Recent", the web's last rolls). A roll reads as its line does (arenaRollWords). */
 export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string {
   const name = (i: number) => plainName(s, i);
@@ -200,7 +220,7 @@ export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string
     case "start": return "The arena began.";
     case "round": return `Round ${e.round} began.`;
     case "move": return e.how === "shove" ? `${name(e.unit)} was shoved ${hexText(e.from)} to ${hexText(e.to)}.`
-      : `${name(e.unit)} ${e.how === "dash" ? "dashed" : e.how === "blink" ? "blinked" : s.units[e.unit]?.kind === "risen" ? "jumped" : "moved"} ${hexText(e.from)} to ${hexText(e.to)}.`;
+      : `${name(e.unit)} ${e.how === "charge" ? "charged" : e.how === "carriage" ? "stepped off the carriage," : e.how === "pull" ? "was dragged" : e.how === "dash" ? "dashed" : e.how === "blink" ? "blinked" : s.units[e.unit]?.kind === "risen" ? "jumped" : "moved"} ${hexText(e.from)} to ${hexText(e.to)}.`;
     case "summon": return `${name(e.by)} used ${abilityName(e.ability)} on ${name(e.of)}: ${name(e.unit)} rises at ${hexText(e.at)}.`;
     case "rise": return `${name(e.by)} used ${abilityName(e.ability)} on ${name(e.unit)}: it stands again with ${e.hp} HP (its turns from the next round).`;
     case "attack": return `${arenaRollWords(e, s.units)}${e.meant !== undefined ? ` (meant for ${name(e.meant)}: guarded)` : ""}.`;
@@ -211,8 +231,16 @@ export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string
     case "wait": return e.action === "guard" ? `${name(e.unit)} guarded its hex.` : `${name(e.unit)} waited.`;
     case "down": return e.crumble ? `${name(e.unit)} crumbled.` : `${name(e.unit)} is down.`;
     case "out": return `${name(e.unit)} left the arena.`;
+    // 2026-12-17: a boss fight's own entries (boss.ts). The boss's lines are the site's words, never member text.
+    case "boss": case "phase": case "say": return e.text;
+    case "mark": return `${markWords(e.mark, name(e.unit))}.`;
+    case "land": return `${abilityName(e.kind)} landed: ${e.hit.length ? e.hit.map(name).join(", ") : "nobody"} caught.`;
+    case "cancel": return `${abilityName(e.kind)} was stopped${e.by !== undefined ? ` by ${name(e.by)}` : ""}.`;
+    case "harm": return harmWords(s, e);
+    case "use": return `${name(e.unit)} used the ${e.prop} at ${hexText(e.at)}: ${e.label}.`;
+    case "dazed": return `${name(e.unit)} is dazed and loses its turn.`;
     case "end": return e.result === "won" ? "The heroes won: every monster is down."
       : e.result === "ended" ? "The arena was ended."
-        : e.reason === "time" ? `The heroes lost: round ${ARENA_LIMITS.roundLimit} ended with monsters standing.` : "The heroes lost: every hero is down or gone.";
+        : e.reason === "time" ? `The heroes lost: round ${e.round} ended with monsters standing.` : "The heroes lost: every hero is down or gone.";
   }
 }

@@ -139,6 +139,8 @@ describe("the widened field model (T1a)", () => {
       pollId: "id",
       // Arena v2 (2026-12-06): a roll's ability, one word from the classes' ability keys (arena-v2.test.ts).
       ability: "word",
+      // Card #8 (2026-12-17): arena.boss's two words.
+      boss: "word", beat: "word",
     });
     // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
     // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`. 2026-12-05: arena.roll's `damage` (a hit's,

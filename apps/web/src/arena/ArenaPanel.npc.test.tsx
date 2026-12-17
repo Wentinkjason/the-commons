@@ -107,7 +107,7 @@ describe("the START seat picker", () => {
     const options = [...rows[0].querySelectorAll("option")].map((o) => o.value);
     expect(options).toEqual(["", ...ARENA_HEROES]);
     await click($("[data-start]"));
-    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: [] }]);
+    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: [], boss: true }]); // 2026-12-17: START sends the BOSS switch too (on by default)
   });
 
   it("FILL picks a balanced party in every seat; the button counts them; START sends them; CLEAR empties", async () => {
@@ -119,7 +119,7 @@ describe("the START seat picker", () => {
     expect($("[data-npc-count]")!.textContent).toContain("with 4 NPCs");
     expect(($("[data-npc-fill]") as HTMLButtonElement).disabled).toBe(true); // nothing left to fill
     await click($("[data-start]"));
-    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: picked }]);
+    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: picked, boss: true }]); // 2026-12-17: START sends the BOSS switch too (on by default)
     await click($("[data-npc-clear]"));
     expect($$("[data-npc-pick] select").map((s) => (s as HTMLSelectElement).value)).toEqual(["", "", "", ""]);
   });
@@ -133,14 +133,14 @@ describe("the START seat picker", () => {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await click($("[data-start]"));
-    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: ["cleric"] }]);
+    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: ["cleric"], boss: true }]); // 2026-12-17: START sends the BOSS switch too (on by default)
   });
 
   it("PLAY AGAIN starts from the last arena's NPCs", async () => {
     await mount(table([seat(ME, "Mara", "knight")], ["cleric", "rogue"]));
     expect($$("[data-npc-pick] select").map((s) => (s as HTMLSelectElement).value)).toEqual(["cleric", "rogue", "", ""]);
     await click($("[data-start]"));
-    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: ["cleric", "rogue"] }]);
+    expect(calls.start).toEqual([{ map: "flooded-hall", npcs: ["cleric", "rogue"], boss: true }]); // 2026-12-17: START sends the BOSS switch too (on by default)
   });
 
   it("five heroes seated: no room for NPCs, said so", async () => {

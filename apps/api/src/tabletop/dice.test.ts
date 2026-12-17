@@ -616,6 +616,8 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
       pollId: B,
       // Card #24: arena.ability's ability (one of the classes' keys).
       ability: "shield",
+      // Card #8 (2026-12-17): arena.boss's two words.
+      boss: "corvin", beat: "phase2",
     };
     // HEX-ARENA-SPEC: an arena.roll carries one die: a heal's d4 (an attack would carry its `versus`, optional here).
     const arenaRoll: Record<string, unknown> = { ...value, faces: [3], mods: [2], outcome: "heal" };

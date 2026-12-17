@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- The arena bosses' picture page (card #8, the art lane, 2026-12-17): src/arena/boss-art-lab.tsx draws the REAL arena
+     board (ArenaBoard: FLAT, 3D and the unit card) with a boss standing beside a Knight and an Ogre. Served by vite from
+     apps/web; e2e/arena-boss-art.mjs shoots it. Not in the build. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arena bosses: the art</title>
+  <style>
+    html, body { margin: 0; background: #14183a; }
+    #lab { padding: 8px; max-width: 760px; }
+  </style>
+</head>
+<body>
+  <div id="lab"></div>
+  <script type="module" src="/src/arena/boss-art-lab.tsx"></script>
+</body>
+</html>

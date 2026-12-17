@@ -21,6 +21,7 @@ import type { SignupMode } from "@commons/shared";
 import { filesFromEnv, type FilesOptions } from "./files/runtime.js";
 import { modelsFromEnv, type ModelsOptions } from "./models/routes.js";
 import { SEAL_KEY_ENV, sealKeyFromEnv } from "./webhooks/seal.js";
+import { MCP_OAUTH_ENV, mcpOAuthFromEnv, type McpOAuthOptions } from "./oauth/routes.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -91,8 +92,17 @@ try {
   console.error((err as Error).message);
   process.exit(1);
 }
+// MCP OAuth (2026-12-17): off unless MCP_OAUTH=on (oauth/routes.ts); https redirect URIs only here.
+let mcpOAuth: McpOAuthOptions | undefined;
+try {
+  mcpOAuth = mcpOAuthFromEnv(process.env[MCP_OAUTH_ENV], false);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const app = buildApp({
   db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations, termsGate: true, openRouterPilot,
+  mcpOAuth,
 });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {

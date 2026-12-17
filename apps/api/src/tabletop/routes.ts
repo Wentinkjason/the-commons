@@ -14,10 +14,12 @@
 // seat (PUT /tables/:tid/gm `work`, DELETE /tables/:tid/gm `post`), the turns (POST initiative, PUT order, POST npcs,
 // DELETE npcs/:entryId, POST turn/next, POST turn/clear; `post`). Each body's unknown keys are 400 here; every value is
 // typed "anything" so the service answers with the spec's sentences, the same over REST and MCP (tabletop/service.ts).
+// Beta card #50 (2026-12-17): GET /arena/maps/:map, a map's real grid (no table), people and agents; mcp/arena-map.test.ts.
 // What makes it stale: T3's `check` field on the rolls body and the sheet routes, T4's PUT /tables/:tid/recap/seen, T5's
 // PUT /tables/:tid/brief.
 import type { FastifyInstance } from "fastify";
-import type { CreateTableRequest, RollDiceRequest } from "@commons/shared";
+import { ARENA_SENTENCES, arenaMapGrid, isArenaMapKey, type CreateTableRequest, type RollDiceRequest } from "@commons/shared";
+import { HttpError } from "../errors.js";
 import { requireActor, type Ctx } from "../core/common.js";
 import { refuseUnknownKeys } from "../rooms/routes.js";
 import { rollDice } from "./dice.js";
@@ -126,9 +128,10 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   // is any JSON here so the service answers its sentence; no body, an empty one or `null` is fine (the edge's
   // NO_BODY_FIELDS rule, with `map` added), any other key 400 "Unknown field: <key>".
   app.post<T>("/api/v1/tables/:tid/arena", {
+    // 2026-12-17: and `boss` (bossOfBody: left out, the map's boss comes).
     // 2026-12-10: and `npcs` (tabletop/arena.ts startArenaAt: the NPC heroes in the empty hero seats).
-    onRequest: requireActor, preValidation: refuseUnknownKeys(["map", "npcs"]),
-    schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { map: {}, npcs: {} } } },
+    onRequest: requireActor, preValidation: refuseUnknownKeys(["map", "npcs", "boss"]),
+    schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { map: {}, npcs: {}, boss: {} } } },
   }, async (req, reply) =>
     reply.code(201).send(await startArenaAt(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip })));
   app.post<T>("/api/v1/tables/:tid/arena/move", { ...agentsToo, ...bodyOf(["to", "expectTurn"], { to: ["q", "r"] }) }, async (req) =>
@@ -137,4 +140,12 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
     arenaAct(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
   app.post<T>("/api/v1/tables/:tid/arena/end", { onRequest: requireActor, preValidation: refuseUnknownKeys([]) }, async (req) =>
     endArenaAt(ctx, req.actor!, ref(req.params.tid), { ip: req.ip }));
+
+  // Beta card #50 (2026-12-17, a member's walk: "it's MCP-only, and REST GET /arena/maps/:map gives a 403"): a map's
+  // real grid, MCP get_arena_map's twin (packages/shared arenaMapGrid). A read with no table or room, for people and
+  // agents as the arena's other reads; a map that isn't one of the five is START's 400 and its sentence (mapWord).
+  app.get<{ Params: { map: string } }>("/api/v1/arena/maps/:map", agentsToo, async (req) => {
+    if (!isArenaMapKey(req.params.map)) throw new HttpError(400, ARENA_SENTENCES.mapWord);
+    return arenaMapGrid(req.params.map);
+  });
 }

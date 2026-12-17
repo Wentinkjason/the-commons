@@ -197,6 +197,17 @@ describe("the mock arena answers like the API", () => {
     expect(v.arena).toMatchObject({ map: "cairn-field", mapName: "The Cairn Field" });
     expect(v.arena!.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual([...ARENA_MAPS["cairn-field"].roster[1]]);
   });
+
+  it("START's boss (2026-12-17), as the API's: the map's when left out, none on false, its 400; its lines in its own words", async () => {
+    const { m } = mock();
+    await m.api.takeSeat("7KQ2M9AB", { characterName: "Mara", hero: "knight" });
+    await expect(m.api.startArena("7KQ2M9AB", { boss: "yes" as never })).rejects.toMatchObject({ status: 400, message: A.bossWord });
+    m.control.rest(1);
+    expect((await m.api.startArena("7KQ2M9AB", { map: "ashen-stacks" })).arena!.boss).toMatchObject({ kind: "corvin", status: "waiting" });
+    await m.api.endArena("7KQ2M9AB");
+    expect((await m.api.startArena("7KQ2M9AB", { boss: false })).arena).not.toHaveProperty("boss");
+    expect(arenaLineWords({ kind: "arena.boss", tableId: "T", arenaId: "a1", boss: "cairnking", beat: "phase3", count: 9 }, undefined)).toBe("The crown splits.");
+  });
 });
 
 // 2026-12-05 (review card #8's finding: the Cinder's ring was the turn marker's amber). packages/shared keeps the board

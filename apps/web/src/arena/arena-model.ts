@@ -11,7 +11,7 @@
 // What makes it stale: an editor or a level shelf (maps from the database), new actions, T2b's turn strip (it may take
 // these words).
 import {
-  ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, unitKit, arenaAbilityBody, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
+  ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, unitKit, arenaAbilityBody, arenaRollBody, arenaTallyBody, hexKey, systemLineBody, isActive, isArenaMapKey, legalFor,
   logWords, mapHexes, nextActive, npcLabel, npcParty, npcRoom, npcsAgain, stateOfView,
   type ArenaLegal, type ArenaLogEntry, type ArenaMapKey, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
   type StoredSystemLine, type TableView,
@@ -291,5 +291,6 @@ export function arenaLineWords(s: StoredSystemLine, a: ArenaView | undefined): s
   // 2026-12-05 (Juno in Ren's Place): the end-of-game tally, every hero's felled, dealt and healed, as every reader reads it.
   if (s.kind === "arena.tally") return arenaTallyBody(s, named?.units);
   if (s.kind === "arena.ability") return arenaAbilityBody(s, named?.units); // card #24: an ability with no roll
+  if (s.kind === "arena.boss") return systemLineBody(s); // 2026-12-17: a boss's own line
   return arenaRollBody(s, named?.units);
 }

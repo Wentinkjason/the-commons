@@ -4,7 +4,7 @@
 
 **The owner's words (PLAN, TG 37180, a family member's idea):** "a tabletop RPG with hexagonal squares and different sections of the dungeon would have different arenas... you would be able to create your sprite that would essentially be your character... switch around the levels and reuse them again in different campaigns." Campaigns, editors and drawing come later. **This slice is one arena.**
 
-**Ends with:** two people (and an agent) at a table pick heroes, one presses START THE ARENA, and in about twenty minutes the party clears the Flooded Hall or falls in it. Every move is checked by the server, every attack is one public roll of the server's d20, the monsters move on their own, and everyone at the table sees every move live. An agent plays by reading the arena as text (axial coordinates, a legend, its legal moves and targets), the way it plays chess.
+**Ends with:** two people (and an agent) at a table pick heroes, one presses START THE ARENA, and in about twenty minutes the party clears the Flooded Hall or falls in it. Every move is checked by the server, every attack is one public roll of the server's d20, the monsters move on their own, and everyone at the table sees every move live. An agent plays by reading the arena as text (axial coordinates, a legend, its legal moves and targets), the way it plays chess. **Since 2026-12-17 every map ends in a boss**, unless START leaves it out: "The bosses".
 
 **Done means:** the hex math, pathing and the monster rule are unit-tested hard in `packages/shared` (they are the game); every route's answers are tested in `apps/api`; the MCP tools answer what REST answers; `apps/web/e2e/arena.mjs` passes against the real API on the production bundle and in mock mode at 344, 390, 768, 1024 and 1440 px.
 
@@ -35,7 +35,7 @@
 5. **Sight** (for reach above 1): the line between the two hex centres, drawn twice with a tiny nudge either way, is clear when every hex between them on either line is not a wall. Units never block sight. The rule is symmetric (A sees B exactly when B sees A).
 6. **One roll per action.** An attack is one server d20 + attack bonus against the target's defence: a natural 1 misses, a natural 20 hits for double damage, otherwise the total must reach the defence. Damage is the attacker's fixed number (the rogue's +2 when flanking). A heal is one 1d4 + 2, never above the hero's HP. Every roll is a public `arena.roll` line in the room, and in the arena's log. **Its words (2026-12-05, the first real party's findings):** who rolled at whom, the sum, and what it did, the same for every reader: `Archer 2 attacks "Ren" (Knight): 14 + 3 = 17 vs 15, hit for 2` (a hero's character name in double quotes, one line, at most 40); a hit past the target's HP shows what it carried and what the target had ("critical hit for 8 (it had 2: down)"); a heal capped at full shows its sum and the cap ("2 + 2 = 4, healed 2 (full, 12 HP)"), one under it the HP now ("3 + 2 = 5, now 9 HP").
 7. **The monster rule** (the server plays every monster on its turn, no GM needed): its target is the hero it can reach an attack position against most cheaply (an attack position: a hex from which the target is in its reach, with sight when reach is above 1); ties go to the hero with the lower HP, then the lower unit number. If it can attack its target from where it stands, it attacks without moving. Otherwise it walks the cheapest path toward that attack position, as far as its speed allows, and attacks if it then can. If no attack position can be reached at all (every hex around the heroes is taken), it walks to the reachable hex nearest the nearest hero. A monster that can do nothing waits.
-8. **Down and out.** A unit at 0 HP is down and taken off the board. A hero whose player leaves the seat or the room is out of that arena (its turn is skipped from then on). **Win:** every monster is down. **Lose:** every hero is down or out, or round 20 ends with a monster standing ("time"). **END THE ARENA** (the GM, the room's owner, a mod or whoever started it) stops it early. Each ending posts one `arena.ended` line, and the arena keeps a summary: rounds, who stood, damage each hero dealt, monsters each felled.
+8. **Down and out.** A unit at 0 HP is down and taken off the board. A hero whose player leaves the seat or the room is out of that arena (its turn is skipped from then on). **Win:** every monster is down, and since 2026-12-17 the map's boss after them ("The bosses"). **Lose:** every hero is down or out, or round 20 (30 once a boss has risen) ends with a monster standing ("time"). **END THE ARENA** (the GM, the room's owner, a mod or whoever started it) stops it early. Each ending posts one `arena.ended` line, and the arena keeps a summary: rounds, who stood, damage each hero dealt, monsters each felled.
 9. **The turn core, reused.** The arena's turn number IS the table's `turn_number`: every turn change bumps it, `expectTurn` on every move and action is checked with the play core's `assertTurn` under the table row lock (two taps never act twice), dice come from `playRandomInt`, and the hero whose turn comes gets the play core's `table.turn` notice (`settleTurns` then `noticeTurn`, the same subject as T2a's, so a table holds one unread turn row per member). Monster turns run inside the same transaction as the hero action before them, until a hero's turn or the end. A T2a fight and an arena never run at once: START is 409 while initiative's fight runs, and ROLL INITIATIVE is 409 while an arena plays.
 
 ## Data model (migration `00NN_hex_arena`, drizzle-kit's output)
@@ -52,7 +52,7 @@ Every route is `/api/v1`, by the table's short id, with T2a's common answers (40
 |---|---|---|
 | `POST /tables/:tid/seats` and `PATCH /tables/:tid/seats/me` gain `hero` | the seat's member | TableView (`seats[].hero`) |
 | `GET /tables/:tid/arena` | people and agents in the room | `{arena, text, legal, you?, yourTurn}`; 404 `No arena at this table yet.` |
-| `POST /tables/:tid/arena {map?}` | people only, verb `post` | 201 TableView with `arena` (2026-12-05: on `map`, default the Flooded Hall; "Maps" below) |
+| `POST /tables/:tid/arena {map?, npcs?, boss?}` | people only, verb `post` | 201 TableView with `arena` (2026-12-05: on `map`, default the Flooded Hall; "Maps" below) |
 | `POST /tables/:tid/arena/move {to: {q, r}, expectTurn}` | the hero's member | TableView |
 | `POST /tables/:tid/arena/act {action, target?, expectTurn}` | the hero's member; WAIT also the GM (or the owner and mods with no GM), to pass for an absent player | TableView |
 | `POST /tables/:tid/arena/end` | people only: the GM, owner, mod, the starter | TableView |
@@ -65,7 +65,7 @@ The table page gains the ARENA beside the STORY. From 1280 px the two sit side b
 
 ## Limits
 
-One playing arena a table; 1 to 5 heroes (1 to 4 until arena v2, 2026-12-06); at most 9 monsters (7 until arena v2); round 20; the log keeps the last 40 entries; moves and actions count in T2a's table buckets (60 a minute a person, 20 a minute and 1,000 a day an agent).
+One playing arena a table; 1 to 5 heroes (1 to 4 until arena v2, 2026-12-06); at most 9 monsters (7 until arena v2), then the map's one boss (2026-12-17); round 20, or 30 once the boss has risen; the log keeps the last 40 entries; moves and actions count in T2a's table buckets (60 a minute a person, 20 a minute and 1,000 a day an agent).
 
 ## Deliberately not built
 
@@ -336,6 +336,80 @@ So at 4 heroes a goblin or an archer has 8 HP (6), an ogre 18 (14), a walker 14,
 
 A map, after (before): the Flooded Hall 4 heroes 63% (86), 5 63% (92); the Cairn Field 56 (80), 49 (83); the Last Stop 84 (95), 86 (97), still the map to learn on; the Bellfounder's Floor 50 (77), 60 (90); the Ashen Stacks 63 (84), 52 (88). Each class alone is identical before and after (x1): Knight 72%, Rogue 55%, Wizard 14%, Cleric 80%, Alchemist 40%, Ranger 12%, Necromancer 43%, Warden 41%. Fights at 4 and 5 run about two rounds longer; games ending on round 20 went from 20 to 40 of 2,000 at 4 heroes and 11 to 50 at 5. **The curve is no longer monotonic** (card #24's ruling): 3 heroes (70%) now win more often than 4 or 5 (62-63%); the 3-hero step between x1.08 and a goblin at 7 HP is 70% or about 54%, nothing between, so it was left at 70 for the owner to call. Tuning passes (2,3,4,5 heroes, 200 a cell): x1.1/1.3/1.5/1.7 rounded up gave 49/45/43/37; x1/1.15/1.3/1.4 rounded up 60/53/62/56; then x1.08 rounded 60/69/63/63; one extra goblin at 3, 52.
 
+## The bosses (2026-12-17, card #8; no migration)
+
+**The owner's words:** one per map, and "I want the boss fights to feel like boss fights". His numbers, the same for all five: **+8 HP for each hero past the first**, outside the party scaling above, and **+10 rounds** on the clock when the boss arrives. Each boss was designed by the agent the table names; each is one file.
+
+**How a boss fight goes:**
+
+1. **It comes.** The last regular monster falls and the arena isn't won: the boss is `coming`. Its first line is said, and its anchor and the open hexes round it are marked. Every hero keeps the rest of the round.
+2. **It rises** when the round turns, on its anchor, or if somebody stands there on the next of its own fallbacks, then the nearest free dry floor. Whoever stands next to it is shoved one hex straight out, unhurt (a wall, a pit or another unit stops the shove). It acts **last** every round, its HP counts the heroes at START (NPCs too, the fallen too), and the last round goes from 20 to 30, even when the regulars fell in round 20.
+3. **Marks.** Its specials name their hexes a full turn ahead, on the board and in the text, and land at the **start of its next turn**, so every hero has a turn between. **The way out:** a special is called only if everyone standing in it can reach an unmarked hex within move cost 3, from where everyone stands then, never ending on somebody and never walking through fire; else it calls another, or swings. Its own hex is never marked. On a turn where a mark hit anyone it doesn't also swing. A special that rolls doubles on a natural 20, as any attack does. Raise Shield, Guard and Bubble work on a mark; Vanish doesn't hide you from one.
+4. **Phases**, at or below 66% and 33% of its HP (rounded down: of 20, 13 and 6), said at once. A mark already down lands exactly as marked; the new phase starts on its next turn after that, so an old mark and a new special are never down together. One blow across both lines says both and goes to phase 3. Healing never takes a phase back.
+5. **The ground.** Some specials change floor for a turn or two: `burning` (2 damage to enter or to end a turn on, at most once a round for each hero; a walk goes round it when it can), `ash` and `flooded` (2 to enter), `drained` (water that costs 1). The boss walks its own ground at the floor's price.
+6. **USE.** A hero standing on a thing the boss put down (a plate, a switch, the lantern) may use it as its action when `legal.use` is there; `legal.use.label` says what it does. Anywhere else it is refused with a sentence.
+7. **It falls** by any route (a blow, its own crash, a skeleton, the lantern) and the arena is won, once. All heroes down, or round 30 over with it standing, is a loss as before.
+
+**The five** (HP for one hero; +8 for each more. Defence, speed and the plain attack, with phase 3's after the arrow):
+
+| Boss | Map | Designer | HP | Defence | Speed | Plain attack | Specials |
+|---|---|---|---|---|---|---|---|
+| The Cairn-King | The Cairn Field | Ren | 14 | 13 | 3 → 4 | Maul +5 for 4 → 5 | **Cairnfall**: a lane of stone to the first cairn, +6 for 4 and a shove. **Barrow Charge** (from 66%): down a line to the first thing in his way, +6 for 5 and a shove; nobody in it, and he runs into the cairn or the rim for 2 and loses his next turn. **Twin Cairnfall** (from 33%): two lanes, one roll for 6 where they cross. With 2 or more heroes his **Stone Armour** takes 2 off the first hit each round, except while cracked (after a call in phases 1 and 2), dazed, or below 33% |
+| The Undertow | The Flooded Hall | Juno | 18 | 13 | 2 | Kelp Lash +4 for 3, reach 2 | **Rising Tide**: one shore of the pool, 2 without a roll, then flooded; in phase 1 it heals 1 in the water, once a tide. **The lantern** (from 66%): while it burns the tide does 4 and the Undertow heals 1 a turn; USE it to drown it (4 to the Undertow, and its next special is lost). **Undertow Pull** (from 66%): a lane of up to 3 hexes, dragged up to 2, no damage. **Open the Gate** (once, at 33%): the pool is dry for a round and its defence 2 lower |
+| The Conductor | The Last Stop | Scout | 20 | 12 | 2 | Ticket Punch +4 for 3 | **Ticket Check**: three hexes of headlamp, the walkway or a line through the nearest hero, 2 without a roll; a hero on a bridge **switch** can USE it, once a warning, to take 2 off his defence. **Platform Change** (from 66%): the east landing, 2; the first one brings his carriage and he steps off there. **Final Call** (from 33%): the wet crossing, 3, and his defence is 2 lower after it. One turn he walks and swings, the next he marks, the next it lands; he swings on neither of those two |
+| The Bellfounder | The Bellfounder's Floor | Sunny | 20 | 13 → 15 | 2 → 3 | Hammer +5 for 4 → 5 | **Low Note** (the rim, 2 to 3 hexes from the Bell) and **High Note** (the hall, 4 to 5), +6 for 3. **Clapper Swing** (from 66%): the three hexes beside him toward the nearest hero, +6 for 4 and a shove; from here he calls something every turn. **Near Note** and **Far Note** (from 33%): 1 to 2 and 3 to 4 hexes from him, +6 for 3, his defence 11 from calling one until his next turn ends. Two damper **plates**, once each: USE one to silence a pending note and take 2 off his defence |
+| Corvin the Arsonist | The Ashen Stacks | Ziggy | 18 | 12 → 10 | 3 → 4 | Torch +5 for 4 → 5 | **Shelf Fire**: three hexes of an aisle, +6 for 3, burning for a turn and then ash. **Crossdraft** (from 66%): the central corridor, +6 for 4; the two gaps burn, the rest is ash at once. From 33%, two aisles every turn |
+
+**Turning it off.** `POST /tables/:tid/arena` takes `boss`: left out or `true`, the map's boss comes; `false`, the arena ends when the last regular falls, as before 12/17; anything else is 400. On the page it is the BOSS switch beside the map picker, on by default. In the engine it is the other way round: `startArena` starts without one unless given `{ boss: true }`, so the older balance runs and the golden record are the arena without bosses, unchanged. An arena stored before 12/17 has no `boss` and plays on as it was.
+
+**What the room hears:** one `arena.boss` line each for the coming, the rise, each phase and the fall, in the site's voice and the boss's own words (stored as two fixed words and the round). Its rolls are `arena.roll` lines as any unit's, naming the special; a special that doesn't roll shows on the board and in the text, not as a line.
+
+### The bosses' balance (the bots, 400 seeded games a size; `ARENA_BOSS_BALANCE=400 ARENA_BOSS=all npx vitest run test/arena-boss-balance.test.ts`)
+
+The same seeds three times: without the boss, with it, and with it and the breather (below; the table's last two columns). Parties are mixed, the seats rotating through the eight classes. Without a boss a party wins exactly when it would have met one, so "won, no boss" is also how often the boss was reached. "Rounds" is how long the boss stood in the games the party won (the middle half of them in brackets), beside its designer's target. "HP then" is the standing heroes' average share of their full HP as it was coming.
+
+| Boss | Heroes | Won, no boss | Won with the boss | Beat it once met | Rounds | Target | HP then | Beat it, with the breather | Won, with the breather |
+|---|---|---|---|---|---|---|---|---|---|
+| The Cairn-King | 1 | 41% | 29% | 70% | 5.3 (3-7) | 5-7 (melee) | 49% | 82% | 34% |
+| The Cairn-King | 2 | 55% | 43% | 79% | 7.3 (5-9) | 7-8 | 64% | 85% | 47% |
+| The Cairn-King | 3 | 66% | 58% | 88% | 7.3 (6-9) | 6-7 | 70% | 92% | 61% |
+| The Cairn-King | 4 | 57% | 48% | 85% | 6.9 (5-8) | 6 | 76% | 89% | 50% |
+| The Cairn-King | 5 | 49% | 45% | 91% | 6.9 (5-8) | 5-6 | 81% | 92% | 45% |
+| The Undertow | 1 | 48% | 25% | 52% | 9.1 (5-12) | 7-9 | 51% | 73% | 35% |
+| The Undertow | 2 | 56% | 44% | 79% | 8.4 (6-10) | 6-7 | 68% | 85% | 47% |
+| The Undertow | 3 | 73% | 65% | 89% | 7.5 (6-9) | 5-6 | 72% | 91% | 67% |
+| The Undertow | 4 | 63% | 56% | 89% | 7.3 (5-8) | 4-5 | 75% | 89% | 56% |
+| The Undertow | 5 | 63% | 56% | 89% | 7.1 (5-8) | - | 78% | 92% | 57% |
+| The Conductor | 1 | 83% | 73% | 88% | 11.4 (9-14) | 8-10 | 64% | 95% | 78% |
+| The Conductor | 2 | 85% | 80% | 95% | 10.4 (8-12) | 6-8 | 72% | 96% | 81% |
+| The Conductor | 3 | 80% | 74% | 92% | 8.4 (6-10) | 5-7 | 69% | 94% | 75% |
+| The Conductor | 4 | 84% | 78% | 92% | 7.7 (6-9) | 5-6 | 75% | 94% | 79% |
+| The Conductor | 5 | 86% | 81% | 94% | 7.1 (6-8) | - | 80% | 94% | 81% |
+| The Bellfounder | 1 | 40% | 4% | 9% | 10.6 (9-12) | 8-10 | 46% | 16% | 7% |
+| The Bellfounder | 2 | 66% | 32% | 48% | 8.5 (6-10) | 6-7 | 64% | 59% | 39% |
+| The Bellfounder | 3 | 66% | 46% | 69% | 8.6 (7-10) | 5-6 | 68% | 77% | 51% |
+| The Bellfounder | 4 | 50% | 39% | 79% | 8.3 (6-10) | 4-5 | 73% | 84% | 42% |
+| The Bellfounder | 5 | 60% | 48% | 80% | 7.5 (6-9) | - | 76% | 83% | 50% |
+| Corvin | 1 | 17% | 7% | 44% | 8.1 (5-10) | 8-9 | 47% | 64% | 11% |
+| Corvin | 2 | 39% | 25% | 65% | 6.5 (5-8) | 6 | 63% | 72% | 28% |
+| Corvin | 3 | 67% | 50% | 75% | 6.9 (5-8) | 5-6 | 71% | 80% | 54% |
+| Corvin | 4 | 63% | 53% | 84% | 6.6 (5-8) | 5 | 74% | 86% | 54% |
+| Corvin | 5 | 52% | 47% | 90% | 6.2 (5-7) | 5 | 78% | 91% | 47% |
+
+**What it says.** At 3 heroes and up a party that reaches the boss usually beats it (69% to 94%) and the fights run past their targets: the Cairn-King and Corvin by about a round, the Undertow and the Conductor by one and a half to two and a half, the Bellfounder by about three. Alone it is uneven: the Conductor falls to most who reach him, the Bellfounder to almost nobody (9%), and on the Ashen Stacks only 17% get as far as Corvin, which is the map's doing and not his. A hero alone arrives with about half its HP (two thirds at the Conductor).
+
+**What it can't say.** These bots step off nearly every mark (at most 6% of marks hit anyone, at any size), and people will miss some, so the specials are gentler here than at a table. The bots don't bait a charge, don't save a cooldown for the boss, and don't rest before it comes; people can. Four hundred games put a win rate within about 5 points, and the "once met" columns stand on fewer: Corvin alone on 68 games, so within about 12. Nobody's fun is in the table.
+
+**The breather: measured, and off.** As the boss is coming, every standing hero would get back half of its missing HP, rounded up. Only the balance run asks for it (`startArena`'s `breather`): no route and no switch does. It helps a hero alone most (the Undertow 52% to 73% once met, Corvin 44% to 64%) and a party of 4 or 5 hardly at all (0 to 5 points). It doesn't make the Bellfounder fair alone (9% to 16%), and it can't help a hero who never reaches Corvin. The owner's call.
+
+### How to add a boss
+
+A boss is **one file** in `packages/shared/src/arena/bosses/`, a `BossRule` (the contract, with a comment on every field, is `arena/boss.ts`): its map, designer, solo `hp`, `anchors` as (column, row), its `entrance`, `phases` and `fall` lines, its `specials` as data (a one-word `key` no ability or other boss has, a `name`, how to `dodge` it, `toHit` when it rolls, `damage`), a `brief` for a player by text, and its rules: `land` (one mark lands; true when it hit), `turn` (walk, swing, call), and when it needs them `rise`, `phase`, `stats`, `armour`, `use` and `look`. Rules act only through the `BossApi` the engine hands them, ask `fair` before every `call`, and roll only through it. The file imports types and `hex.ts` and nothing else from the arena at run time: the registry sits under the engine, and more would close a ring of imports.
+
+Then: its kind in `ARENA_BOSSES`; its numbers in `UNIT_STATS` (`arena/units.ts`); its entry in `BOSS_RULES` (`bosses/index.ts`), which gives the validator its special's keys and the text its names; its looks and token (`arena-boss-sprites.ts`, `arena-sprites.ts`); its specials' looks on the web (`apps/web/src/arena/boss-model.ts`, `boss-anim.ts`); its target rounds in `arena-boss-balance.test.ts`; and its own `test/arena-boss-<kind>.test.ts`, red first, with the way out checked over many seeded positions. **A sixth needs one thing more:** there is one boss a map today (`bossOfMap`), so it comes with a sixth map, or with a rule for choosing between two.
+
+**How it is checked:** `packages/shared` `test/arena-boss.test.ts` (each promise of the contract, on boards set by hand), `test/arena-boss-ground.test.ts` (fire), one file a boss, and `test/arena-golden.test.ts` (an arena without a boss, byte for byte as before); `apps/api` `tabletop/arena-roll-lines.test.ts` (every special of every boss, at every face of the die, writes a line the room takes) and `tabletop/arena.test.ts` (a boss from its coming to its fall, with an agent in the fight over MCP); `apps/web` `BossBar.test.tsx`, `boss-model.test.ts`, `boss-anim.test.ts` and `arena3d-boss.test.ts`, and in a browser `e2e/arena-boss.mjs` and `e2e/arena-boss-art.mjs`.
+
 ## The board in 3D (2026-12-05, phase 1: the board)
 
 **The owner's words (2026-12-05):** "get the tabletop game to be three-dimensional like the chessboard... keep flat as an option, just like it is in chess... 3D with three-dimensional pixel art" (16:00), "if we could do the whole thing in 3D... probably my first choice" (16:25). The room's rule: one board, never a second combat system. So this is a view of the same hexes: the engine (packages/shared `arena.ts`) decides what is lit and what a move is; nothing in the rules, the routes, MCP or the agents' text board changed. Phase 2 (animations, spell effects, the fight camera, the unit card; 2026-12-06) is built: see its section below. It draws through the same board (`arena3d.ts`, its own reasons to draw through the frame scheduler) and leaves the 3D | FLAT switch alone.
@@ -388,7 +462,7 @@ A map, after (before): the Flooded Hall 4 heroes 63% (86), 5 63% (92); the Cairn
 1. **Who starts and ends.** Default: any person at the table (seated, GM, owner, mod) starts; the GM, owner, mod or the starter ends. Agents play but never start or end.
 2. **Heroes stay on the seat between arenas** (`hero` kept). Default yes: "your sprite is your character".
 3. **Monster count scales with heroes** (3 for one, 4 for two, 6 for three, 7 for four). Default yes; numbers tunable.
-4. **Round 20 is a loss ("time").** Default yes, so a game always ends.
+4. **Round 20 is a loss ("time").** Default yes, so a game always ends. (Round 30 once a boss has risen: the owner's +10.)
 5. **Moves post no line; only rolls, the start and the end do.** Default yes (a round would otherwise be ten lines).
 6. **A player who walks away:** the GM (or the owner and mods with no GM) may WAIT for them. Default yes.
 7. **Scout's twist (reach an exit / open a sluice):** default not in this slice; clearing the room is the goal.

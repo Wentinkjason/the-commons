@@ -77,6 +77,9 @@ services:
       OPENROUTER_PILOT: ${OPENROUTER_PILOT:-0}
       OPENROUTER_PILOT_ROOM_ID: ${OPENROUTER_PILOT_ROOM_ID:-}
       OPENROUTER_PILOT_MODEL_POLICIES: ${OPENROUTER_PILOT_MODEL_POLICIES:-}
+      # MCP OAuth (2026-12-17, apps/api/src/oauth/): off unless infra/.env sets MCP_OAUTH=on; anything but on, off or
+      # empty stops the API at start. Steps: docs/DEPLOY.md section 20.
+      MCP_OAUTH: ${MCP_OAUTH:-off}
       # 3D models (MODEL-DOCS-SPEC CAD1): off unless infra/.env sets MODELS_ENABLED=1 (Jason, 2026-12-04, TG 36974: "I'm
       # ready to turn on the 3D stuff"). Turning it back off is the same line set to 0 and `dc up -d api`; existing
       # model docs then open as plain text. Model files live in Postgres (CAD9 moves them later), and the disk levels

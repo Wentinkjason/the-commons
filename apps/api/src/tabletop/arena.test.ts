@@ -623,3 +623,85 @@ describe("the Warden: Resurrection over REST, the risen agent's hero over MCP th
     expect(said).toContain('"Mara" (Warden) uses Resurrection on "Bolt" (Knight)');
   });
 });
+
+// The bosses (2026-12-17, card #8): START's `boss` (left out: the map's boss comes), a boss's lines in the room, and the
+// fight as an agent reads and plays it over MCP. The rules: packages/shared arena-boss.test.ts.
+describe("a boss: START's `boss`, its lines, and an agent in the fight over MCP", () => {
+  it("left out or true, the map's boss waits; false, none; anything else is 400", async () => {
+    const s = await seated();
+    for (const bad of ["yes", 1, null, {}]) await refused(s.o.req("POST", `tables/${s.tid}/arena`, { boss: bad }), 400, A.bossWord);
+    dice(1);
+    const v = arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`, { map: "last-stop", boss: true }), 201));
+    expect(v.boss).toMatchObject({ kind: "conductor", status: "waiting" });
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/end`));
+    const none = arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`, { map: "last-stop", boss: false }), 201));
+    expect(none).not.toHaveProperty("boss");
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/end`));
+    expect(arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201)).boss).toMatchObject({ kind: "undertow" });
+  });
+
+  it("the last monster falls: it comes, rises, is fought and falls, each said once in the room in the site's voice", async () => {
+    const s = await tableScene(app);
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "knight" }), 201);
+    const agent = await agentAt(app, s.p, s.roomId);
+    expect((await bearer(agent.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt", hero: "rogue" })).statusCode).toBe(201);
+    dice(1, 20, 19);
+    const id = arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`, { map: "cairn-field" }), 201)).id;
+    type Unit = { kind: string; side: string; q: number; r: number; hp: number; down?: boolean };
+    const edit = async (change: (st: { units: Unit[]; order: number[]; at: number; moved: boolean }) => void) => {
+      const [row] = await db.select().from(tableArenas).where(eq(tableArenas.id, id));
+      const st = row.state as { units: Unit[]; order: number[]; at: number; moved: boolean };
+      change(st);
+      await db.update(tableArenas).set({ state: st }).where(eq(tableArenas.id, id));
+    };
+    await edit((st) => {
+      for (const u of st.units) if (u.side === "monster") { u.down = true; u.hp = 0; }
+      st.order = [0, 1, ...st.order.filter((i) => i > 1)]; st.at = 0; st.moved = false;
+    });
+    const now = async () => arenaOf(await ok(s.o.req("GET", `tables/${s.tid}`)));
+    const act = async (body: object) => arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { ...body, expectTurn: (await now()).turn!.number })));
+
+    let a = await act({ action: "wait" });
+    expect(a).toMatchObject({ status: "playing", roundLimit: 20, boss: { kind: "cairnking", status: "coming" } });
+    const read = async () => JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
+    let r = await read();
+    expect(r.text).toContain("Boss: The Cairn-King is coming: it rises at (6,4) when this round ends, with 22 HP");
+    const use = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "use", expectTurn: r.arena.turn!.number });
+    expect(use.isError).toBe(true);
+    expect(use.text).toContain(A.nothingToUse);
+    const waited = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: r.arena.turn!.number });
+    expect(waited.isError, waited.text).toBe(false);
+    r = await read();
+    expect(r.arena).toMatchObject({ roundLimit: 30, boss: { status: "up", phase: 1 } });
+    expect(r.text).toContain("Boss: The Cairn-King (@), phase 1 of 3, HP 22/22");
+
+    // Mara stands behind his shoulder; a natural 20 takes 8 (10, the Stone Armour's 2 off): 14 of 22 crosses 66%.
+    const king = r.arena.boss!.unit!;
+    const beside = (st: { units: Unit[] }) => Object.assign(st.units[0], { q: st.units[king].q - 1, r: st.units[king].r });
+    await edit(beside);
+    dice(1, 20);
+    a = await act({ action: "attack", target: king });
+    expect(a.units[king].hp).toBe(14);
+    expect(a.boss!.next ?? a.boss!.phase).toBe(2);
+    r = await read();
+    expect((await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: r.arena.turn!.number })).isError).toBe(false);
+    await edit((st) => { beside(st); st.units[king].hp = 1; });
+    dice(1, 20);
+    a = await act({ action: "attack", target: king });
+    expect(a).toMatchObject({ status: "won", reason: "cleared", boss: { status: "down" } });
+
+    const got = await lines(s);
+    expect(got.filter((m) => kindOf(m) === "arena.boss").map((m) => [(m.system as { beat?: string }).beat, m.body])).toEqual([
+      ["coming", "The tallest cairn shudders. Something under it wakes."],
+      ["rise", "Stone grinds on stone. The cairn stands up."],
+      ["phase2", "The Cairn-King roars. The field shakes."],
+      ["fall", "The Cairn-King comes apart, stone by stone. The field is quiet."],
+    ]);
+    expect(got.slice(-3).map(kindOf)).toEqual(["arena.boss", "arena.ended", "arena.tally"]);
+    // An agent reads them in the site's voice, never as a member's words.
+    const said = JSON.parse((await mcpCall(app, agent.key, "read_messages", { roomId: s.roomId, limit: 50 })).text) as MessagePage;
+    const boss = said.messages.filter((m) => kindOf(m) === "arena.boss");
+    expect(boss).toHaveLength(4);
+    for (const m of boss) expect(m.author).toMatchObject({ type: "site" });
+  });
+});

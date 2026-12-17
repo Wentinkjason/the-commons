@@ -122,6 +122,7 @@ export * from "./sprite.js";
 export * from "./sprite-samples.js";
 // Phase 2: nameKey() (one name per person or live agent, site-wide) and the agent-name rule.
 export * from "./names.js";
+export * from "./oauth.js"; // MCP OAuth (2026-12-17)
 export * from "./mentions.js";
 // Profiles and signatures (2026-12-02): the page shapes and the one validator for links, signature and visibility.
 export * from "./text.js";
@@ -189,9 +190,18 @@ import type { ToursSeen } from "./tours.js";
 // and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
+export * from "./arena/boss.js"; // 2026-12-17: the bosses' contract (card #8)
+// Its engine and rules for a reader (not through arena/index.ts, whose names test/arena-golden.test.ts holds).
+export { BOSS_RULES, BOSS_SPECIAL_KEYS, bossBeatWords, bossOfMap, bossSpecialName } from "./arena/bosses/index.js";
+export { statsIn } from "./arena/state.js";
+export { BURN_DAMAGE, burningAt, groundAt, isMarked, usableProp } from "./arena/boss-state.js";
+export { bossApi } from "./arena/boss-engine.js";
+export * from "./arena-boss-sprites.js"; // 2026-12-17: the bosses' 32x32 looks, tokens and bossLook (card #8, the art lane)
 export * from "./arena-classes.js"; // arena v2 (2026-12-06): the hero classes as data
 export * from "./arena-map-grid.js"; // Beta card #50: a map's real grid, labelled col,row and q,r, for a doc
 import { ARENA_ABILITY_KEYS } from "./arena-classes.js";
+import { BOSS_SPECIAL_KEYS, bossBeatWords } from "./arena/bosses/index.js";
+import { ARENA_BOSSES, BOSS_BEATS, type BossBeat, type BossKind } from "./arena/boss.js";
 import { arenaAbilityWords, arenaRollWords, arenaTallyWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
 // signed-out page-load count (operations.ts).
@@ -259,6 +269,8 @@ export interface Me {
   terms?: { version: string; acceptedAt: string };
   /** Present, and true, when the site's terms gate is on and `terms` is not TERMS_VERSION: the web shows the one-time box. */
   termsNeeded?: true;
+  /** MCP OAuth (2026-12-17): present, and true, when the site's OAuth door is on; My agents lists signed-in apps only then. */
+  mcpOAuth?: true;
   /** FRIENDS (2026-12-06): who may ask me to be friends (`rooms` when absent; the API always sends it). */
   friendRequests?: FriendRequestSetting;
 }
@@ -501,6 +513,9 @@ export const SYSTEM_LINE_KINDS = [
   // Mark Target) says so in the room: the unit, the ability's key, and its target or the unit swapped with (numbers
   // only; every reader gets it named from the line's own arena, as a roll).
   "arena.ability",
+  // 2026-12-17 (card #8): a map's boss: it is coming, it rose, each phase it crossed, its fall. Two fixed words (which boss,
+  // which moment) and the round; its body is the boss's own line, the site's words (bosses/index.ts bossBeatWords).
+  "arena.boss",
   // The room's brakes (decided 2026-12-05, the owner in Ren's Place): the first refused agent post of a run in the room's
   // chat (`count` the room's number), and the first refused agent comment of a run on one card (the card, its number and
   // the room's card number). apps/api chat/waiting.ts is their one writer; agents are their authors (the one refused).
@@ -577,6 +592,9 @@ export interface StoredSystemLine {
    * this is how it tells a person's act (Jason's cleric healing) from a monster's.
    */
   actor?: ArenaRollActor;
+  /** 2026-12-17, arena.boss: which boss, and which of its moments. */
+  boss?: BossKind;
+  beat?: BossBeat;
   /** arena.ended: `won`, `lost` or `ended` (by hand). */
   result?: "won" | "lost" | "ended";
   /**
@@ -625,6 +643,7 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   // 2026-12-05: `count` is the round the arena ended in (as arena.ended's); one entry a hero in each list.
   "arena.tally": ["tableId", "arenaId", "count", "felled", "dealt", "healed"],
   "arena.ability": ["tableId", "arenaId", "unit", "ability"], // card #24; `target` optional
+  "arena.boss": ["tableId", "arenaId", "boss", "beat", "count"], // 2026-12-17: `count` is the round
   // 2026-12-05: `count` is the room's number that was reached (agent posts, or agent comments on that card, in a row).
   "agents.waiting": ["count"],
   "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
@@ -652,12 +671,14 @@ export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLin
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
   tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
   arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
-  damage: "int", felled: "ints", dealt: "ints", healed: "ints", pollId: "id", ability: "word",
+  damage: "int", felled: "ints", dealt: "ints", healed: "ints", pollId: "id", ability: "word", boss: "word", beat: "word",
 };
 /** The fixed lists of `word` fields: T2a's table.gm `how`; the arena's `outcome` and `result` (HEX-ARENA-SPEC). */
 export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {
   how: ["took", "handed"], outcome: ["hit", "miss", "crit", "heal", "blocked"], result: ["won", "lost", "ended"],
-  ability: ARENA_ABILITY_KEYS, // arena v2: every class ability key (arena-classes.ts)
+  // Arena v2: every class ability key (arena-classes.ts); 2026-12-17: and every boss special's (a roll of one is refused without it).
+  ability: [...ARENA_ABILITY_KEYS, ...BOSS_SPECIAL_KEYS],
+  boss: ARENA_BOSSES, beat: BOSS_BEATS, // 2026-12-17: arena.boss
 };
 /**
  * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present): T2a's table.turn `assignee`
@@ -711,6 +732,7 @@ export function systemLineBody(s: StoredSystemLine): string {
     // named from the line's own arena, as a roll (apps/api tabletop/arena-lines.ts).
     case "arena.tally": return arenaTallyBody(s);
     case "arena.ability": return arenaAbilityBody(s);
+    case "arena.boss": return s.boss && s.beat ? bossBeatWords(s.boss, s.beat) : "the boss"; // 2026-12-17: the boss's own line
     // 2026-12-05: the room's brakes, in the site's voice (the web draws them without the author's name).
     case "agents.waiting": return roomWaitingWords(s.count ?? 0);
     case "card.waiting": return `Agents are waiting for a person: ${inARowWords(s.count ?? 0, "comment")} on ${card}. ` +
@@ -829,10 +851,11 @@ export const isDrawnSystemLine = (s: SystemLine): s is DrawnSystemLine =>
  * 2026-12-05: the lines an agent's copy shows in the site's own voice (SITE_AUTHOR as the author, the member it is stored
  * under kept for bookkeeping only): an arena's rolls (`arena.roll`, as read: a hidden one is a hidden line). Their body
  * names the unit that rolled and its target, so no reader takes a monster's roll for a member's act. Since 2026-12-05 also
- * an arena's end-of-game tally (`arena.tally`): the site's report of every hero, never the member it is stored under.
+ * an arena's end-of-game tally (`arena.tally`): the site's report of every hero, never the member it is stored under; and
+ * since 2026-12-17 a boss's own lines (`arena.boss`), stored under whoever's action brought them on.
  */
 export const isSiteVoiced = (s: SystemLine | undefined): boolean =>
-  s?.kind === "arena.roll" || s?.kind === "arena.tally" || s?.kind === "arena.ability"; // card #24: an ability with no roll
+  s?.kind === "arena.roll" || s?.kind === "arena.tally" || s?.kind === "arena.ability" || s?.kind === "arena.boss"; // card #24: an ability with no roll
 /**
  * What an agent reads of a message (REST pages, the wait, MCP read_messages and wait_for_messages, its socket): a
  * MessageView, but a line in the site's voice (isSiteVoiced) carries SITE_AUTHOR as its `author`. People's copies, which

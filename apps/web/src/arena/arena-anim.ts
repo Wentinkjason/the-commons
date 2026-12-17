@@ -24,6 +24,12 @@ import {
   ARENA_COLOURS, ARENA_MAPS, HEX_DIRECTIONS, PALETTE, TILE_COST, UNIT_STATS, backHex, hexKey, mapHexes, pathCosts,
   type ArenaLogEntry, type ArenaMapKey, type ArenaState, type ArenaUnitKind, type Hex,
 } from "@commons/shared";
+// 2026-12-17 (card #8, the arena bosses): a boss fight's log entries are stage events (boss-anim.ts): the entrance, the
+// rise, a phase, a mark called and landing, a crash, a daze, a USE, the fall. Its forced moves (a shove, the charge, a
+// drag) walk a straight line; a mark's own rolls are splashes on each hero it caught, never the boss lunging across.
+import {
+  BOSS_COLOUR, FORCED_MOVES, STAGE_MS, bossStageEvents, hexLine, isBossEntry, isSpecialAttack, landingColour, landingStyle, type StageEvent,
+} from "./boss-anim";
 
 export type AnimOutcome = "hit" | "miss" | "crit";
 /**
@@ -69,6 +75,8 @@ export type AnimEvent = Kept & (
   | { kind: "raise"; n: number; unit: number; by: number; at: Hex; look: Look; rise?: true }
   // 2026-12-10 (the Warden's Resurrection, a `rise` entry): the same raise, `rise` set: the fallen hero itself stands up
   // through a gold ring (lying there, down, until it plays).
+  /** 2026-12-17: a boss fight's beat (boss-anim.ts). `unit` -1 before the boss stands. */
+  | StageEvent
 );
 
 /** Ms a walk takes a hex, and each other event's length; the impact's moment in a swing or a shot (0..1). */
@@ -76,6 +84,7 @@ export const STEP_MS = 190;
 export const DURATION: Readonly<Record<Exclude<AnimEvent["kind"], "walk">, number>> = Object.freeze({
   melee: 560, shot: 760, heal: 900, down: 620, area: 1000, hit: 620, status: 800, swap: 420, blink: 460,
   raise: 560, // Scout (12/9): about a swing's length, so it never holds up the next move
+  stage: 900, // 2026-12-17: each beat its own (boss-anim.ts STAGE_MS); this is the fallback
 });
 /** A splash (an area's blow on each unit it caught, after the area itself) and a heal of an area's run: short. */
 const SHORT_MS = 340;
@@ -260,6 +269,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
     if (!u) continue;
     if (e.t === "move") { u.q = e.from.q; u.r = e.from.r; }
     else if (e.t === "summon") u.out = true; // 2026-12-09: raised in this batch: not on the board before it
+    else if (e.t === "boss" && e.beat === "rise") u.out = true; // 2026-12-17: a boss that rose in this batch, likewise
     else if (e.t === "rise") u.down = true; // 2026-12-10: resurrected in this batch: lying there before it
     else if (e.t === "down") u.down = false;
     else if (e.t === "out") u.out = false;
@@ -267,6 +277,9 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
   const out: AnimEvent[] = [];
   /** The area whose rolls and heals are landing now (its action), and whether its first heal has had its ring. */
   let area: { action: string; unit: number; look: Look } | undefined;
+  /** 2026-12-17: the boss's marks by id, as called (the log's earlier ones too): a landing reads its lane's way. */
+  const marks = new Map<number, { dir?: number; stop?: Hex; crash?: true }>();
+  for (const e of log) if (e.t === "mark" && e.n <= after) marks.set(e.mark.id, e.mark);
   for (const e of batch) {
     const action = actionOf(e);
     if (area && (action !== area.action || !("unit" in e) || e.unit !== area.unit) && e.t !== "down") area = undefined;
@@ -275,7 +288,10 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       swapAt(e.unit, e.other);
     } else if (e.t === "move") {
       if (e.how === "blink") out.push({ kind: "blink", n: e.n, unit: e.unit, from: e.from, to: e.to });
-      else {
+      else if (e.how && FORCED_MOVES.has(e.how)) {
+        // 2026-12-17: a shove, the charge, the Undertow's drag: pushed in a straight line, never a walk of its own choosing.
+        out.push({ kind: "walk", n: e.n, unit: e.unit, path: hexLine(e.from, e.to), how: e.how });
+      } else {
         const path = engineWalk(map, at, e.unit, e);
         const how = e.how ? { how: e.how } : {};
         out.push(path ? { kind: "walk", n: e.n, unit: e.unit, path, ...how } : { kind: "walk", n: e.n, unit: e.unit, path: [e.from, e.to], snap: true, ...how });
@@ -292,6 +308,11 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       const outcome: AnimOutcome = e.outcome === "hit" || e.outcome === "crit" ? e.outcome : "miss";
       let look = area ? { style: "splash" as const, colour: area.look.colour } : resolveLook(units[e.unit]?.kind ?? "", action);
       if (e.behind) look = { style: "backstab", colour: 0x9a7dff };
+      // 2026-12-17: a boss's mark landing rolls against each hero it caught (action: the special's key): a splash on
+      // each, in the special's colour; its own swing (action: its attackAction) stays a swing.
+      if (!area && isSpecialAttack(units[e.unit]?.kind ?? "", action)) {
+        look = { style: "splash", colour: landingColour(landingStyle(units[e.unit]?.kind, action), action) };
+      }
       const base = { n: e.n, unit: e.unit, target: e.target, outcome, amount: e.amount, hp: e.hp, look, ...(blocked ? { blocked: true as const } : {}) };
       out.push(MISSILE.has(look.style) ? { kind: "shot", ...base } : { kind: "melee", ...base });
     } else if (e.t === "heal") {
@@ -317,6 +338,17 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       const hex = u && u.q !== undefined && u.r !== undefined ? { q: u.q, r: u.r } : { q: units[e.unit]?.q ?? 0, r: units[e.unit]?.r ?? 0 };
       out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.by, at: hex, look: resolveLook(units[e.by]?.kind ?? "", action), rise: true });
       if (u) u.down = false;
+    } else if (isBossEntry(e)) {
+      // 2026-12-17: a boss fight's beat. The rise is a stage beat (the floor breaking, the camera pushed in), then the
+      // board's own raise: the boss comes up out of its hex (not drawn before it, as a summon).
+      if (e.t === "mark") marks.set(e.mark.id, e.mark);
+      const stage = bossStageEvents(e, units, marks);
+      out.push(...stage);
+      if (e.t === "boss" && e.beat === "rise" && e.unit !== undefined && units[e.unit]) {
+        const colour = BOSS_COLOUR[e.boss];
+        out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.unit, at: { ...e.at }, look: { style: "raise", colour } });
+        if (at[e.unit]) at[e.unit].out = false;
+      }
     } else if (e.t === "down") { out.push({ kind: "down", n: e.n, unit: e.unit }); if (at[e.unit]) at[e.unit].down = true; }
     else if (e.t === "out") { if (at[e.unit]) at[e.unit].out = true; }
     else if (e.t === "end") {
@@ -325,6 +357,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       for (let i = out.length - 1; i >= 0; i--) {
         const x = out[i];
         if (x.kind === "down") { x.keep = true; continue; }
+        if (x.kind === "stage") { x.keep = true; continue; } // 2026-12-17: the boss's fall line, kept with its last blow
         if (x.kind === "melee" || x.kind === "shot" || x.kind === "hit" || x.kind === "area") {
           x.keep = true;
           if (x.kind !== "area" && "look" in x && x.look.style === "splash") {
@@ -355,10 +388,13 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
 /** How long an event plays (ms). */
 export function durationOf(e: AnimEvent, reduced: boolean): number {
   if (e.kind === "walk" && e.snap) return 0; // no walk drawn: it is where the server says at once
+  if (e.kind === "stage" && !STAGE_MS[e.beat]) return 0; // 2026-12-17: a boss's `say` is words only (the DOM banner)
   if (reduced) return REDUCED_MS;
+  if (e.kind === "stage") return STAGE_MS[e.beat];
   if (e.kind === "walk") {
     const steps = Math.max(1, e.path.length - 1);
-    const step = e.how === "dash" ? STEP_MS * 0.55 : STEP_MS;
+    // A dash is quick; a charge quicker still (it rushes his whole line); a shove or a drag a short jolt.
+    const step = e.how === "dash" ? STEP_MS * 0.55 : e.how === "charge" ? STEP_MS * 0.42 : e.how === "shove" || e.how === "pull" ? STEP_MS * 0.7 : STEP_MS;
     return Math.min(steps, LONG_WALK) * step;
   }
   if ((e.kind === "shot" && e.look.style === "splash") || (e.kind === "heal" && e.look.style === "healring")) return SHORT_MS;
@@ -499,6 +535,12 @@ export function drawnState(
       if (a && b) { [a.q, b.q] = [b.q, a.q]; [a.r, b.r] = [b.r, a.r]; }
       continue;
     }
+    if (e.kind === "stage") {
+      // 2026-12-17: a harm still to play (a burn, an unrolled special, the crash, the lantern's heal) hasn't taken its HP.
+      const t = e.target !== undefined ? out[e.target] : undefined;
+      if (t && e.hp !== undefined && e.amount !== undefined) t.hp = e.hp + e.amount;
+      continue;
+    }
     const u = out[e.kind === "melee" || e.kind === "shot" || e.kind === "heal" ? e.target : e.unit];
     if (!u) continue;
     if (e.kind === "walk") { const h = e.path[0]; u.q = h.q; u.r = h.r; }
@@ -541,6 +583,7 @@ export function drawnState(
       if (k >= 0.5) { a.q = hb.q; a.r = hb.r; b.q = ha.q; b.r = ha.r; }
     } else if ((e.kind === "melee" || e.kind === "shot") && out[e.target] && now.t >= IMPACT[e.kind]) out[e.target].hp = e.hp;
     else if (e.kind === "heal" && out[e.target] && now.t >= 0.35) out[e.target].hp = e.hp;
+    else if (e.kind === "stage" && e.target !== undefined && e.hp !== undefined && out[e.target] && now.t >= 0.4) out[e.target].hp = e.hp;
   }
   return { units: out };
 }
@@ -619,8 +662,8 @@ const GRAVITY = 70;
 export interface EffectPlaces { from: P3; to: P3; floorTo: P3; floorFrom: P3; hex: number; colour: number; floorAt?: P3; targets?: P3[] }
 
 /** The style an event is drawn with. */
-export function styleOf(e: AnimEvent): LookStyle | "down" | "walk" | "swap" | "blink" {
-  if (e.kind === "walk" || e.kind === "down" || e.kind === "swap" || e.kind === "blink") return e.kind;
+export function styleOf(e: AnimEvent): LookStyle | "down" | "walk" | "swap" | "blink" | "stage" {
+  if (e.kind === "walk" || e.kind === "down" || e.kind === "swap" || e.kind === "blink" || e.kind === "stage") return e.kind;
   return e.look.style;
 }
 

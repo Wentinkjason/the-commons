@@ -4,6 +4,7 @@ import { ARENA_ABILITIES } from "../arena-classes.js";
 import { sameHex, type Hex } from "./hex.js";
 import { backHex, currentUnit, isActive, statsOf, unitHex, type ArenaState } from "./state.js";
 import { movesNow } from "./pathing.js";
+import { isMarked, usableProp } from "./boss-state.js";
 import { healTargets, targetsFrom } from "./combat.js";
 import { abilityRefusal, unitKit } from "./hero-turn.js";
 import { engineApi } from "./engine-api.js";
@@ -16,6 +17,9 @@ export interface ArenaMoveOption {
   targets: number[];
   /** Arena v2, a hero with Backstab: the monsters whose back hex this is (attack them from here for the bonus). */
   behind?: number[];
+  /** 2026-12-17: the hex is in a boss's pending mark; and the way there enters burning ground (2 damage, once a round). */
+  marked?: true;
+  burns?: true;
 }
 /** An ability the hero may use now (arena v2): its key (arena_act's `action`), name, kind, and its targets. */
 export interface ArenaAbilityOption {
@@ -49,6 +53,8 @@ export interface ArenaLegal {
   moveKind?: string;
   abilities: ArenaAbilityOption[];
   bonus: boolean;
+  /** 2026-12-17: the prop under the hero's feet it may USE now (arena_act `use`, its action; boss.ts ArenaProp). */
+  use?: { key: string; label: string };
   /** A hero with Backstab: the monsters it stands behind now (attacking one of them backstabs). */
   behindNow?: number[];
 }
@@ -66,7 +72,8 @@ export function legalFor(s: ArenaState): ArenaLegal | undefined {
     .sort((a, b) => a.hex.r - b.hex.r || a.hex.q - b.hex.q)
     .map((n) => {
       const behind = statsOf(s.units[unit]).backstab ? behindAt(s, n.hex) : [];
-      return { q: n.hex.q, r: n.hex.r, cost: n.cost, targets: targetsFrom(s, unit, n.hex), ...(behind.length ? { behind } : {}) };
+      return { q: n.hex.q, r: n.hex.r, cost: n.cost, targets: targetsFrom(s, unit, n.hex), ...(behind.length ? { behind } : {}),
+        ...(isMarked(s, n.hex) ? { marked: true as const } : {}), ...(n.burn ? { burns: true as const } : {}) };
     });
   const api = engineApi(() => 0); // reading only: no die is thrown here
   const abilities: ArenaAbilityOption[] = [];
@@ -78,9 +85,11 @@ export function legalFor(s: ArenaState): ArenaLegal | undefined {
     const preview = a.area ? Object.fromEntries(targets.map((t) => [t, a.area!(api, s, unit, t, a.nums)])) : undefined;
     abilities.push({ key: a.key, name: a.name, kind: a.kind, targets, ...(preview ? { radius: a.nums.radius ?? 0, preview } : {}) });
   }
+  const use = usableProp(s, s.units[unit]);
   return {
     unit, moves, ...(moves.length ? { moveKind: s.extraMove?.how ?? "move" } : {}),
     attack: targetsFrom(s, unit), heal: healTargets(s, unit), wait: true, abilities, bonus: !s.bonus,
     ...(statsOf(s.units[unit]).backstab ? { behindNow: behindAt(s, unitHex(s.units[unit])) } : {}),
+    ...(use ? { use: { key: use.prop.key, label: use.label } } : {}),
   };
 }

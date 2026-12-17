@@ -1,0 +1,166 @@
+/* What: the arena boss's styles (arena/BossBar.tsx, arena/BossLayer.tsx): the boss bar, the MOVE cue, the marks on the
+   FLAT map (DANGER: vermilion, hazard stripes, a dashed rim and a "!"; the entrance ring violet; a lane's stop cream; a
+   crash wall a yellow star), the ground and the props, the safe moves' green check, a landing's effect, the mark card,
+   the stage over the board (the entrance's dim and line, a phase's banner and flash, a toast), and START's BOSS switch.
+   Why its own file: the boss lane leaves Arena.css as it is (another builder draws the sprites beside this one).
+   Rules (Arena.css's): every control 44 px tall; never colour alone (stripes, rims, glyphs, words); nothing overflows
+   from 344 to 1440 px; reduced motion: nothing pulses, flashes or slides, words still show.
+   How to tell it works: e2e/arena-boss.mjs (the pictures, the bar's box at 344 to 1440); arena-css.test.ts's rule
+   (the animations off under reduced motion) is boss-css.test.ts's here.
+   What makes it stale: the site's palette variables, Arena.css's .lit and .token rules. */
+
+:root { --danger: #ff5a36; --rise: #a98bff; --safe: #59e08a; }
+
+/* ---- the boss bar */
+.boss-bar { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 3px solid var(--danger); background: linear-gradient(180deg, #2a1830, var(--panel)); min-width: 0; }
+.boss-bar.status-waiting { border-color: var(--line); border-style: dashed; background: var(--panel); }
+.boss-bar.status-coming { border-color: var(--rise); }
+.boss-bar.status-down { border-color: var(--green); }
+.boss-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.boss-icon { flex: none; image-rendering: pixelated; background: #10142f; border: 2px solid var(--line); }
+.boss-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.boss-name { font-size: 10px; line-height: 1.5; color: var(--cream); overflow-wrap: anywhere; }
+.boss-line { color: var(--dim); }
+.boss-round { flex: none; font-size: 8px; padding: 6px 8px; border: 2px solid var(--line); color: var(--cream); white-space: nowrap; }
+.boss-round.late { border-color: var(--pink); color: var(--pink); }
+.boss-hp { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.boss-hp-track { position: relative; flex: 1; min-width: 0; height: 14px; background: #0b0e24; border: 2px solid var(--line); }
+.boss-hp-fill { position: absolute; inset: 0 auto 0 0; background: var(--danger); }
+.boss-hp-fill.phase-2 { background: #ff8a3d; }
+.boss-hp-fill.phase-3 { background: #ffd23d; }
+.boss-bar.low .boss-hp-fill { background: var(--pink); }
+.boss-pip { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; background: var(--cream); border: 1px solid #0b0e24; }
+.boss-pip.passed { background: var(--dim); }
+.boss-hp-num { flex: none; font-size: 13px; color: var(--cream); white-space: nowrap; }
+.boss-phases { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; color: var(--dim); }
+.boss-phases .passed { text-decoration: line-through; }
+.boss-phase-now { font-size: 7px; color: var(--cream); margin-left: auto; }
+.boss-effects { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.boss-fx { padding: 4px 8px; border: 2px solid var(--accent); font-size: 13px; color: var(--cream); line-height: 1.35; }
+.boss-fx b { font-size: 7px; color: var(--accent); }
+.boss-fx.fx-dazed { border-color: #ffe27a; }
+.boss-fx.fx-dazed b { color: #ffe27a; }
+.boss-marks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.boss-marks details { border: 2px dashed var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.boss-marks summary { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px; cursor: pointer; list-style: none; }
+.boss-marks summary::-webkit-details-marker { display: none; }
+.boss-marks summary b { font-size: 8px; color: var(--cream); }
+.boss-marks summary .small { color: var(--cream); }
+.boss-marks details p { margin: 0; padding: 0 10px 8px 38px; color: var(--cream); }
+.mark-glyph { flex: none; display: inline-grid; place-items: center; width: 20px; height: 18px; background: var(--danger); color: #14183a; font: 10px var(--font-pix); clip-path: polygon(50% 0, 100% 100%, 0 100%); padding-top: 3px; }
+.boss-cue { padding: 10px 12px; border: 3px solid var(--danger); background: color-mix(in srgb, var(--danger) 22%, var(--navy)); color: var(--cream); }
+.boss-cue b { display: block; font-size: 9px; line-height: 1.6; color: #fff; margin-bottom: 4px; }
+.boss-cue p { margin: 2px 0 0; line-height: 1.4; }
+.boss-cue-safe { color: var(--safe) !important; }
+
+/* ---- START's BOSS switch (beside the map picker) */
+.boss-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.boss-switch .btn { min-height: 44px; }
+.boss-switch .btn[aria-pressed="true"] { background: var(--danger); color: #14183a; border-color: var(--danger); }
+.boss-switch-words { color: var(--dim); flex: 1; min-width: 180px; }
+
+/* ---- the marks on the FLAT map (under the lit moves: an amber or pink lit hex still reads on top of them) */
+.hexmap .boss-under, .hexmap .boss-over { pointer-events: none; }
+.hexmap .mark-hit .mark-fill { fill: color-mix(in srgb, var(--danger) 30%, transparent); }
+.hexmap .mark-hit .mark-stripes { opacity: .55; }
+.hexmap .top-hit .mark-rim { fill: none; stroke: var(--danger); stroke-width: 3; stroke-dasharray: 6 3; }
+.hexmap .mark-chevron { fill: none; stroke: #ffd2b0; stroke-width: 3; stroke-linecap: square; }
+.hexmap .top-rise .mark-rim, .hexmap .mark-rise .mark-rim, .hexmap .mark-anchor .mark-rim { fill: none; stroke: var(--rise); stroke-width: 3; stroke-dasharray: 3 3; }
+.hexmap .mark-rise .mark-stripes, .hexmap .mark-anchor .mark-stripes { opacity: .5; }
+.hexmap .mark-anchor path.mark-anchor { fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: square; }
+.hexmap .stop-oct { fill: #14183a; stroke: var(--cream); stroke-width: 2.5; }
+.hexmap .stop-bar { fill: var(--cream); }
+.hexmap .crash-star { fill: #ffe27a; stroke: #14183a; stroke-width: 1.5; }
+.hexmap .boss-ground polygon { stroke: none; }
+.hexmap .ground-burning > polygon { fill: #a8341a; }
+.hexmap .ground-burning .flame { fill: #ffb347; stroke: #ff5a1e; stroke-width: 1; }
+.hexmap .ground-ash > polygon { fill: #4b4752; }
+.hexmap .ground-ash .fleck { fill: #8d8794; }
+.hexmap .ground-flooded > polygon { fill: #2a5fa0; }
+.hexmap .ground-flooded .wave { fill: none; stroke: #9fe6ff; stroke-width: 2; }
+.hexmap .ground-drained > polygon { fill: #7a6a4f; }
+.hexmap .ground-drained .crack { fill: none; stroke: #3a3024; stroke-width: 2; }
+.hexmap .plate-rim { fill: #b07a3a; stroke: #14183a; stroke-width: 1.5; }
+.hexmap .plate-boss { fill: #d9a441; }
+.hexmap .switch-base { fill: #55607a; }
+.hexmap .switch-stick { stroke: #9aa6b8; stroke-width: 3; }
+.hexmap .switch-knob { fill: #d8343c; }
+.hexmap .lantern-glow { fill: rgba(242, 165, 65, .28); }
+.hexmap .lantern-body { fill: #f2a541; stroke: #3a3a46; stroke-width: 2; }
+.hexmap .lantern-cap { fill: #3a3a46; }
+.hexmap .boss-prop.spent, .hexmap .boss-prop-badge.spent { opacity: .45; filter: grayscale(1); }
+.hexmap .badge-back { fill: #14183a; stroke: var(--accent); stroke-width: 2; }
+/* My lit moves: into a mark (a dashed vermilion edge, its stripes showing through), or out of it (a green check). */
+.hexmap .lit.lit-danger { stroke: var(--danger); stroke-dasharray: 5 3; }
+.hexmap .lit.lit-safe { stroke: var(--safe); stroke-width: 3; }
+.hexmap .safe-check { fill: none; stroke: var(--safe); stroke-width: 3.5; stroke-linecap: square; }
+.hexmap .alarm-dot { fill: var(--danger); stroke: #fff; stroke-width: 2.5; }
+.hexmap .alarm-rim { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 4 3; }
+.hexmap .boss-alarm { animation: boss-alarm .7s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+@keyframes boss-alarm { from { opacity: 1; } to { opacity: .55; } }
+.hexmap .dazed-star { fill: #ffe27a; stroke: #14183a; stroke-width: 1; }
+.hexmap .dazed-spin { animation: boss-dazed 1s linear infinite; transform-box: view-box; transform-origin: 0 0; }
+@keyframes boss-dazed { to { transform: rotate(360deg); } }
+/* A landing (one beat, from its log entry): its special's look on each hex, staggered along the mark. */
+.hexmap .land-flash { fill: var(--land); opacity: 0; animation: boss-land-flash .9s ease-out both; }
+@keyframes boss-land-flash { 0% { opacity: 0; } 25% { opacity: .75; } 100% { opacity: 0; } }
+.hexmap .land-stone { fill: #9aa0b8; stroke: #14183a; stroke-width: 1.5; animation: boss-stone .7s cubic-bezier(.5, 0, 1, .6) both; }
+@keyframes boss-stone { 0% { transform: translateY(-60px); opacity: 0; } 15% { opacity: 1; } 70% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } }
+.hexmap .land-flame { fill: #ffb347; stroke: #ff5a1e; stroke-width: 1.5; transform-box: fill-box; transform-origin: bottom; animation: boss-flame .9s ease-out both; }
+@keyframes boss-flame { 0% { transform: scaleY(.1); opacity: 0; } 35% { transform: scaleY(1.2); opacity: 1; } 100% { transform: scaleY(.6); opacity: 0; } }
+.hexmap .land-ring, .hexmap .land-ripple { fill: none; stroke: var(--land); stroke-width: 4; transform-box: fill-box; transform-origin: center; animation: boss-ring .8s ease-out both; }
+@keyframes boss-ring { 0% { transform: scale(.2); opacity: 1; } 100% { transform: scale(1.15); opacity: 0; } }
+.hexmap .land-beam { fill: var(--land); transform-box: fill-box; transform-origin: center; animation: boss-beam .6s ease-in-out both; }
+@keyframes boss-beam { 0% { opacity: 0; transform: scaleX(.2); } 40% { opacity: .9; transform: none; } 100% { opacity: 0; } }
+.hexmap .boss-shock { fill: none; stroke: var(--cream); stroke-width: 4; transform-box: fill-box; transform-origin: center; animation: boss-ring .9s ease-out both; }
+.hexmap .boss-shock.shock-phase { stroke: #ffd23d; }
+.hexmap .boss-shock.shock-fall { stroke: var(--green); stroke-width: 5; }
+.hexmap .boss-over.still .boss-alarm, .hexmap .boss-over.still .dazed-spin { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .hexmap .boss-alarm, .hexmap .dazed-spin, .hexmap .boss-land *, .hexmap .boss-shock { animation: none !important; }
+  .hexmap .boss-land, .hexmap .boss-shock { display: none; }
+}
+/* The 3D board's hidden twin draws nothing that moves. */
+.arena-sr .boss-alarm, .arena-sr .dazed-spin { animation: none; }
+
+/* ---- the mark card (hover or tap a boss hex; as the unit card, never taking a click) */
+.mark-card { position: absolute; z-index: 5; pointer-events: none; width: 240px; max-width: calc(100% - 8px); padding: 10px 12px; background: var(--panel);
+  border: 2px solid var(--danger); box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); color: var(--cream); font-size: 13px; line-height: 1.35; }
+.mark-card.tone-rise { border-color: var(--rise); }
+.mark-card.tone-stop { border-color: var(--cream); }
+.mark-card.tone-crash { border-color: #ffe27a; }
+.mark-card.tone-ground, .mark-card.tone-prop { border-color: var(--accent); }
+.mark-card-title { display: block; font-size: 8px; line-height: 1.6; margin-bottom: 4px; overflow-wrap: anywhere; }
+.mark-card p { margin: 2px 0 0; }
+
+/* ---- the stage over the board (its top is the board's, under the tool row) */
+.boss-stage { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; pointer-events: none; display: flex; flex-direction: column; align-items: center; padding: 10px; gap: 8px; }
+.boss-stage.is-coming::before { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 60px 20px rgba(60, 30, 110, .55); }
+.stage-dim { position: absolute; inset: 0; background: rgba(8, 6, 20, .58); animation: boss-dim 4.2s ease-in-out both; }
+@keyframes boss-dim { 0% { opacity: 0; } 15% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+.stage-flash { position: absolute; inset: 0; background: #fff6d8; animation: boss-flash .45s ease-out both; }
+@keyframes boss-flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+/* Small and see-through enough that the hexes under it still read (on FLAT the map fills the box to its top). */
+.stage-banner { position: relative; max-width: min(480px, 100%); padding: 6px 14px; background: rgba(20, 24, 58, .82); border: 3px solid var(--danger); box-shadow: 0 6px 20px rgba(0, 0, 0, .4);
+  display: flex; flex-direction: column; gap: 4px; text-align: center; color: var(--cream); animation: boss-banner 3.2s ease-out both; }
+.stage-banner.beat-coming { border-color: var(--rise); }
+.stage-banner.beat-fall { border-color: var(--green); }
+.stage-kicker { font-size: 9px; color: #ffd23d; letter-spacing: .06em; }
+.stage-banner.beat-coming .stage-kicker { color: var(--rise); }
+.stage-line { font-size: 15px; line-height: 1.3; }
+@keyframes boss-banner { 0% { opacity: 0; transform: translateY(-10px) scale(.96); } 10% { opacity: 1; transform: none; } 85% { opacity: 1; } 100% { opacity: 0; } }
+.stage-toast { position: relative; margin-top: auto; max-width: min(520px, 100%); padding: 6px 12px; background: rgba(20, 24, 58, .9); border: 2px solid var(--accent); color: var(--cream); font-size: 14px; text-align: center; }
+.stage-toast.beat-dazed, .stage-toast.beat-crash { border-color: #ffe27a; }
+.boss-stage.still .stage-dim, .boss-stage.still .stage-banner { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .stage-dim, .stage-banner { animation: none !important; }
+  .stage-flash { display: none; }
+}
+@media (max-width: 420px) {
+  .stage-line { font-size: 14px; }
+  .boss-bar { padding: 8px; gap: 6px; }
+  .boss-name { font-size: 9px; }
+  .boss-cue { padding: 8px 10px; }
+  .boss-cue b { font-size: 8px; }
+  .boss-fx { font-size: 12px; padding: 3px 6px; }
+}

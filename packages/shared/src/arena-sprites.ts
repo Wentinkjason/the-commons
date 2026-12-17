@@ -14,6 +14,9 @@
 // 2026-12-09 08:53), byte for byte as given, kept for the 32x32 slice (d-20261205-231636); the 16x16 token is its reduction.
 import type { ArenaUnitKind } from "./arena.js";
 import { ARENA_HEROES, HERO_CLASSES, type HeroKind } from "./arena-classes.js";
+// 2026-12-17, the bosses (card #8): each boss's 16x16 token is arena-boss-sprites.ts BOSS_TOKENS, hand-reduced from its
+// 32x32 base look (the board draws a boss from its 32x32 looks; the token is for the small places).
+import { BOSS_TOKENS } from "./arena-boss-sprites.js";
 
 export const ARENA_SPRITES: Readonly<Record<ArenaUnitKind, readonly string[]>> = Object.freeze({
   // The heroes: each class's own token (arena-classes.ts HERO_CLASSES, arena v2: one entry a class; the pixel contest's
@@ -172,6 +175,7 @@ export const ARENA_SPRITES: Readonly<Record<ArenaUnitKind, readonly string[]>> =
     ".....mwmmwm.....",
     ".....mdm.mdm....",
   ],
+  ...BOSS_TOKENS,
 });
 
 /**
@@ -195,6 +199,12 @@ export const ARENA_COLOURS: Readonly<Record<ArenaUnitKind, string>> = Object.fre
   goblin: "o", ogre: "m", archer: "d", walker: "g", hookman: "f", cinder: "t",
   // 2026-12-09: the last free letters (the coordinator's pick): Borrow Bones' skeleton hair-dark, Raise Ally's gold.
   skeleton: "h", risen: "a",
+  // 2026-12-17, the bosses: no letter is free, and a boss is never mistaken for a regular (its 32x32 look, its bar), so
+  // each takes its own main colour (the rule "no two kinds share one" is the regulars' and heroes'). Corvin's is his
+  // fire's rust, not his coat's rose: rose is a target's ring (ARENA_MARKER_COLOURS), so a Corvin ringed in it looked
+  // targeted on every turn (the art lane, 12/17). The Conductor's is blue, his coat's trim: "s" was his designer's own
+  // palette letter for a pale steel blue, which in the site's palette is skin, a colour nowhere in his art.
+  cairnking: "m", undertow: "f", conductor: "b", bellfounder: "d", corvin: "o",
 });
 
 /**

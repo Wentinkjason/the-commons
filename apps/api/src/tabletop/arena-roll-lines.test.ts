@@ -8,7 +8,8 @@
 // What makes it stale: a new arena line kind or field, a new effect that writes a roll (rerun; it should stay green).
 import { describe, expect, it, vi } from "vitest";
 import {
-  ARENA_HEROES, ARENA_MAP_KEYS, actHero, arenaLineSystems, legalFor, moveHero, playBotTurn, startArena,
+  ARENA_BOSSES, ARENA_HEROES, ARENA_MAP_KEYS, BOSS_BEATS, BOSS_RULES, actHero, arenaLineSystems, bossApi, bossBeatWords, currentUnit, legalFor, moveHero, playBotTurn,
+  startArena, systemLineBody,
   type ArenaLogEntry, type ArenaState, type Draw, type HeroKind,
 } from "@commons/shared";
 import { systemLineOf } from "../chat/system-lines.js";
@@ -54,7 +55,7 @@ function randomTurn(s: ArenaState, draw: Draw, pick: Draw): void {
   if (s.status !== "playing" || legalFor(s)?.unit !== me) return;
   const l2 = legalFor(s)!;
   const to = any(l2.moves);
-  if (to && pick(3) > 0) moveHero(s, me, to);
+  if (to && pick(3) > 0) moveHero(s, me, to, draw);
   if (s.status !== "playing" || legalFor(s)?.unit !== me) return;
   const l3 = legalFor(s)!;
   const options: Array<[string, number | undefined]> = [
@@ -67,10 +68,10 @@ function randomTurn(s: ArenaState, draw: Draw, pick: Draw): void {
 }
 
 function play(party: { kind: HeroKind; name: string }[], seed: number, key: (typeof ARENA_MAP_KEYS)[number], bots: boolean,
-  refused: Map<string, Refusal>, seen: Set<string>): void {
+  refused: Map<string, Refusal>, seen: Set<string>, boss = false): void {
   const draw = seeded(seed);
   const pick = seeded(seed * 31 + 7);
-  const s = startArena(party, draw, key);
+  const s = startArena(party, draw, key, { boss });
   check(s, 0, refused, seen);
   for (let guard = 0; s.status === "playing" && guard < 1500; guard++) {
     const before = s.seq;
@@ -133,6 +134,48 @@ describe("every arena line the engine writes passes systemLineOf (the 2026-12-09
     expect(refused.size, report(refused)).toBe(0);
     const bubbled = { kind: "arena.roll", tableId: TABLE, arenaId: ARENA, unit: 3, target: 1, faces: [15], mods: [4], outcome: "hit", amount: 0, hp: 10, versus: 11, damage: 3 };
     expect(() => systemLineOf(bubbled)).not.toThrow();
+  });
+
+  // 2026-12-17 (card #8): a boss fight's lines. The bots' games reach every boss; then every special of every boss is
+  // rolled at a plain, a shielded, a bubbled and a guarded hero, with every face of the die, so a special its rule seldom
+  // lands is checked too (its key is a stored word: one the validator doesn't know would make the act a 500).
+  it("a boss on every map: its moments and every special's roll write lines the check takes", () => {
+    const refused = new Map<string, Refusal>();
+    const seen = new Set<string>();
+    for (const key of ARENA_MAP_KEYS) for (let i = 0; i < 24; i++) {
+      const party = Array.from({ length: 1 + (i % 5) }, (_, j) => ({ kind: ARENA_HEROES[(i + j) % ARENA_HEROES.length], name: `H${j}` }));
+      play(party, 60000 + i, key, true, refused, seen, true);
+      play(party, 70000 + i, key, false, refused, seen, true);
+    }
+    for (const kind of ARENA_BOSSES) {
+      const rule = BOSS_RULES[kind];
+      const s = startArena([{ kind: "knight", name: "A" }, { kind: "warden", name: "B" }], seeded(3), rule.map, { boss: true });
+      for (const u of s.units) if (u.side === "monster") { u.down = true; u.hp = 0; }
+      while (s.boss!.status !== "up") actHero(s, currentUnit(s)!, "wait", undefined, seeded(4));
+      for (const special of Object.keys(rule.specials)) for (let face = 0; face < 20; face++) {
+        for (const effects of [undefined, [{ kind: "shield", by: 0, turns: 3 }], [{ kind: "bubble", by: 1, pool: 2 }], [{ kind: "guarded", by: 1 }]]) {
+          s.units.slice(0, 2).forEach((u) => { u.hp = 5; delete u.down; delete u.effects; });
+          if (effects) s.units[0].effects = effects;
+          const from = s.seq;
+          const api = bossApi(s, () => face);
+          if (!api.hit(0, special)) api.swing();
+          check(s, from, refused, seen);
+          expect(s.log.filter((e) => e.n >= from).length).toBeLessThan(40);
+        }
+        if (rule.specials[special].toHit !== undefined) expect([...seen].some((x) => x.startsWith("arena.roll/hit/")), special).toBe(true);
+      }
+      for (const beat of BOSS_BEATS) {
+        const line = systemLineOf({ kind: "arena.boss", tableId: TABLE, arenaId: ARENA, boss: kind, beat, count: 4 });
+        expect(systemLineBody(line)).toBe(bossBeatWords(kind, beat));
+      }
+    }
+    expect(refused.size, report(refused)).toBe(0);
+    for (const [k, r] of Object.entries(BOSS_RULES)) for (const sp of Object.values(r.specials)) {
+      if (sp.toHit !== undefined) for (const o of ["hit", "crit", "miss", "blocked"]) expect(seen.has(`arena.roll/${o}/${sp.key}${o === "blocked" ? "/2faces" : ""}`), `${k} ${sp.key} ${o}`).toBe(true);
+    }
+    expect([...seen].some((x) => x.startsWith("arena.boss/"))).toBe(true);
+    expect(() => systemLineOf({ kind: "arena.boss", tableId: TABLE, arenaId: ARENA, boss: "nobody", beat: "rise", count: 4 })).toThrow();
+    expect(() => systemLineOf({ kind: "arena.boss", tableId: TABLE, arenaId: ARENA, boss: "corvin", beat: "a line of someone's", count: 4 })).toThrow();
   });
 
   it("the refused shape itself: a blocked hit carries no `damage` (nothing landed)", () => {

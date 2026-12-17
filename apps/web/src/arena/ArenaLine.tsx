@@ -39,6 +39,10 @@ export function ArenaLine({ m, who }: { m: MessageView; who: string }) {
   if (s.kind === "arena.ability") {
     return <div className="system-line arena-line ability" role="status" data-line="arena.ability" data-ability={s.ability}>{words}</div>;
   }
+  // 2026-12-17 (card #8): a boss's entrance, its phases and its fall, in its own words (no player's name leads them).
+  if (s.kind === "arena.boss") {
+    return <div className="system-line arena-line boss" role="status" data-line="arena.boss" data-boss={s.boss} data-beat={s.beat}>{words}</div>;
+  }
   if (s.kind === "arena.tally") {
     return <div className="system-line arena-line tally" role="status" data-line="arena.tally">{words}</div>;
   }

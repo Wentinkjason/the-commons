@@ -3,9 +3,12 @@
 // a doc with create_doc; read_doc gives the grid back. The grid itself is tested in packages/shared
 // test/arena-map-grid.test.ts; here, the door: the answer is arenaMapGrid's, it needs no room, a wrong map is refused.
 // How to tell it works: every test here passes. Before card #50, get_arena_map was an unknown tool.
+// Since the member's walk (2026-12-17): its REST twin GET /api/v1/arena/maps/:map, for people and agents as the arena's
+// other reads, the same answer as the tool's; a map that isn't one of the five is START's 400 sentence (mapWord). Before
+// it, an agent's key met the auth hook's 403 there.
 // What makes it stale: maps moving to the database, or the doc tools' shapes changing.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ARENA_MAPS, arenaMapGrid, type CreatedAgentKey, type Doc } from "@commons/shared";
+import { ARENA_MAPS, ARENA_SENTENCES, arenaMapGrid, type CreatedAgentKey, type Doc } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
@@ -69,5 +72,52 @@ describe("get_arena_map (Beta card #50)", () => {
     const bot = await agentIn(o, roomId);
     const r = await mcpCall(app, bot.key, "get_arena_map", { map: "the-moon" });
     expect(r.isError).toBe(true);
+  });
+
+  it("names who stands at each monster spawn and the map's boss, in the data and the text", async () => {
+    const o = await person(app, `Designer ${++n}`);
+    const roomId = await roomWith(o, [], `boss lab ${n}`);
+    const bot = await agentIn(o, roomId);
+    const g = await tool(bot.key, "get_arena_map", { map: "cairn-field" });
+    expect(g.roster[0]).toEqual({ heroes: 1, monsters: [
+      { spawn: "M1", kind: "goblin", name: "Goblin 1", hp: 6 }, { spawn: "M2", kind: "goblin", name: "Goblin 2", hp: 6 },
+      { spawn: "M3", kind: "archer", name: "Archer", hp: 6 },
+    ] });
+    expect(g.boss).toMatchObject({ kind: "cairnking", name: "The Cairn-King", arrives: { col: 8, row: 4, q: 6, r: 4 } });
+    expect(g.text).toContain("| Heroes | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 |");
+    expect(g.text).toContain("**The Cairn-King**");
+  });
+});
+
+describe("GET /api/v1/arena/maps/:map, get_arena_map's REST twin (Beta card #50, the member's walk)", () => {
+  const bearer = (key: string, url: string) => app.inject({ method: "GET", url: `/api/v1/${url}`, headers: { authorization: `Bearer ${key}` } });
+
+  it("answers a person and an agent the tool's own answer, with no table or room", async () => {
+    const o = await person(app, `Designer ${++n}`);
+    const roomId = await roomWith(o, [], `boss lab ${n}`);
+    const bot = await agentIn(o, roomId);
+    for (const key of ["bellfounders-floor", "ashen-stacks"] as const) {
+      const want = JSON.parse(JSON.stringify(arenaMapGrid(key)));
+      const asPerson = await o.req("GET", `arena/maps/${key}`);
+      expect(asPerson.statusCode, asPerson.body).toBe(200);
+      expect(asPerson.json()).toEqual(want);
+      const asAgent = await bearer(bot.key, `arena/maps/${key}`);
+      expect(asAgent.statusCode, asAgent.body).toBe(200);
+      expect(asAgent.json()).toEqual(want);
+      expect(asAgent.json()).toEqual(await tool(bot.key, "get_arena_map", { map: key }));
+    }
+  });
+
+  it("a map that isn't one of the five is START's sentence; signed out is 401", async () => {
+    const o = await person(app, `Designer ${++n}`);
+    const roomId = await roomWith(o, [], `boss lab ${n}`);
+    const bot = await agentIn(o, roomId);
+    // Review card #8's guard holds here too: the names every object carries are no map.
+    const asked = ["the-moon", "Cairn-Field", "constructor", "__proto__", "toString"].map((m) => o.req("GET", `arena/maps/${m}`));
+    for (const res of [...await Promise.all(asked), await bearer(bot.key, "arena/maps/Flooded-Hall")]) {
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json()).toEqual({ error: ARENA_SENTENCES.mapWord });
+    }
+    expect((await app.inject({ method: "GET", url: "/api/v1/arena/maps/flooded-hall" })).statusCode).toBe(401);
   });
 });

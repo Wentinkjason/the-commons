@@ -5,12 +5,14 @@ import { ARENA_ABILITIES, ARENA_ABILITY_KEYS, HERO_CLASSES } from "../arena-clas
 import { hexKey, type Hex } from "./hex.js";
 import { isHeroKind } from "./units.js";
 import { ARENA_SENTENCES } from "./sentences.js";
-import { currentUnit, isActive, statsOf, type ArenaState, type ArenaUnit, type Draw } from "./state.js";
+import { currentUnit, isActive, statsIn, type ArenaState, type ArenaUnit, type Draw } from "./state.js";
 import { log } from "./events.js";
 import { movesNow } from "./pathing.js";
 import { canStrike, crumbleWith, heal, healTargets, strike, walk } from "./combat.js";
 import { checkEnd, endOfTurn, finish, nextTurn, runMonsters } from "./turns.js";
 import { engineApi } from "./engine-api.js";
+import { usableProp } from "./boss-state.js";
+import { useProp } from "./boss-engine.js";
 
 // ---------------------------------------------------------------- a hero's turn
 
@@ -27,8 +29,10 @@ export function heroOf(s: ArenaState, who: SeatMember): number | undefined {
 /**
  * Move the hero whose turn it is to `to` (the cheapest path; within its speed; once a turn). Arena v2: a granted extra
  * move (Dash, Blink) is the next move, before the turn's own walk if that is still unused. A sentence, or null.
+ * 2026-12-17: a walk through burning ground (a boss's) can fell the hero: the turn then passes and the monsters play
+ * theirs, which takes `draw` (every caller that plays with a boss gives it).
  */
-export function moveHero(s: ArenaState, unit: number, to: Hex): string | null {
+export function moveHero(s: ArenaState, unit: number, to: Hex, draw?: Draw): string | null {
   if (s.status !== "playing") return ARENA_SENTENCES.over;
   if (currentUnit(s) !== unit) return ARENA_SENTENCES.notYourTurn;
   if (s.moved && !s.extraMove) return ARENA_SENTENCES.moved;
@@ -42,12 +46,18 @@ export function moveHero(s: ArenaState, unit: number, to: Hex): string | null {
     walk(s, unit, node);
     s.moved = true;
   }
+  if (!isActive(s.units[unit])) {
+    if (!draw) throw new Error("arena: a move that can end the turn needs the dice");
+    checkEnd(s);
+    nextTurn(s, draw);
+    runMonsters(s, draw);
+  }
   return null;
 }
 
-/** The core actions every hero has; each class's abilities are actions too (arena-classes.ts), by their keys. */
-export const ARENA_CORE_ACTIONS = ["attack", "heal", "wait"] as const;
-/** Every `action` arena_act takes: the core three, then every class's ability keys (zod's enum reads this list). */
+/** The core actions every hero has (`use`, 2026-12-17: the prop under its feet, boss.ts); each class's abilities are actions too (arena-classes.ts), by their keys. */
+export const ARENA_CORE_ACTIONS = ["attack", "heal", "wait", "use"] as const;
+/** Every `action` arena_act takes: the core four, then every class's ability keys (zod's enum reads this list). */
 export const ARENA_ACTIONS = Object.freeze([...ARENA_CORE_ACTIONS, ...ARENA_ABILITY_KEYS]) as unknown as readonly [string, ...string[]];
 export type ArenaAction = string;
 
@@ -91,7 +101,7 @@ export function abilityRefusal(s: ArenaState, unit: number, key: string): string
 
 /**
  * The hero whose turn it is acts: ATTACK a target in reach, HEAL (a cleric: itself or a hero next to it who is hurt),
- * WAIT, or (arena v2) one of its class's abilities by key. An action ends the turn: the turn passes and the monsters
+ * WAIT, USE the prop it stands on (2026-12-17, a boss's), or (arena v2) one of its class's abilities by key. An action ends the turn: the turn passes and the monsters
  * play theirs until a hero's turn or the end. A BONUS ability doesn't: the hero may still move (if it hasn't) and act.
  * A sentence, or null.
  */
@@ -114,7 +124,7 @@ export function actHero(s: ArenaState, unit: number, action: ArenaAction, target
     if (a.kind === "bonus") {
       s.bonus = true;
       checkEnd(s);
-      if (s.status === "playing" && !isActive(u)) { nextTurn(s); runMonsters(s, draw); } // never: no bonus hurts its user
+      if (s.status === "playing" && !isActive(u)) { nextTurn(s, draw); runMonsters(s, draw); } // never: no bonus hurts its user
       return null;
     }
   } else if (action === "attack") {
@@ -122,16 +132,19 @@ export function actHero(s: ArenaState, unit: number, action: ArenaAction, target
     if (!canStrike(s, unit, target)) return ARENA_SENTENCES.notInReach;
     strike(s, unit, target, draw);
   } else if (action === "heal") {
-    if (!statsOf(s.units[unit]).heal) return ARENA_SENTENCES.clericOnly;
+    if (!statsIn(s, unit).heal) return ARENA_SENTENCES.clericOnly;
     if (target === undefined) return ARENA_SENTENCES.needTarget;
     if (!healTargets(s, unit).includes(target)) return ARENA_SENTENCES.healWho;
     heal(s, unit, target, draw);
   } else if (action === "wait") {
     log(s, { t: "wait", unit, action: "wait" });
+  } else if (action === "use") {
+    if (!usableProp(s, s.units[unit])) return ARENA_SENTENCES.nothingToUse;
+    useProp(s, unit, draw);
   } else return ARENA_SENTENCES.actionWord;
   endOfTurn(s, unit, draw); // 2026-12-09: its caster-driven summons act as its turn ends
   checkEnd(s);
-  nextTurn(s);
+  nextTurn(s, draw);
   runMonsters(s, draw);
   return null;
 }
@@ -157,7 +170,7 @@ export function exitHeroes(s: ArenaState, who: readonly SeatMember[], draw: Draw
   }
   checkEnd(s);
   if (holder !== undefined && gone.includes(holder)) {
-    nextTurn(s);
+    nextTurn(s, draw);
     runMonsters(s, draw);
   }
   return true;

@@ -14,11 +14,14 @@
 //     PATCH could) draws the house robot on My agents, not an empty square.
 //  5. Signed in, a cold load of /signin goes home with the load screen on the way (AuthPage starts it), and
 //     /agents/connect offers MY AGENTS instead of SIGN IN.
+//  6. Beta card #47 (2026-12-17): the Claude app guide has a HOW IT WAKES block, three lines (the Claude app, Claude
+//     Duet, Claude Code), and no other guide has one; at 344, 390, 768 and 1440 the block fits with no sideways scroll,
+//     and a picture of the guide is taken at each (wake-claude-app-<width>.png; --wake-shots=<dir> puts them there).
 // Why: the guides are what a person follows with a live key in hand, at a phone's width as often as a desk's.
 // How: like agents.mjs, it binds NO fixed port: the API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview`
 // take free ephemeral ports (never a protected one); Chrome runs headless on throwaway profiles; it stops only what it
 // started, by pid, and removes its temp folders.
-// Run:   node apps/web/e2e/connect-guides.mjs [--mockups]   (--mockups writes docs/mockups/connect-*.png)
+// Run:   node apps/web/e2e/connect-guides.mjs [--mockups] [--wake-shots=<dir>]   (--mockups writes docs/mockups/connect-*.png)
 // Prints "CONNECT GUIDES PASS: ..." or "CONNECT GUIDES FAIL: ...".
 // What makes it stale: the guides' names or headings (pages/connect-guides.ts, ConnectGuides.tsx), the load screen's
 // class, or My agents' labels.
@@ -37,6 +40,8 @@ const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
 const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-connect-shots-"));
+const wakeArg = process.argv.find((a) => a.startsWith("--wake-shots="));
+const wakeDir = wakeArg ? wakeArg.slice("--wake-shots=".length) : outDir;
 const CHROME = chromePath();
 const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8831, 8080, 8790, 8792, 8796]);
@@ -47,6 +52,8 @@ const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "Cha
 // Grok walk (2026-12-06): Grok is written (its doorbell steps from the walk and Grok's own help).
 const UNWRITTEN = new Set(["ChatGPT", "Muse"]);
 /** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under every written guide's steps. */
+/** Beta card #47: the Claude app guide's HOW IT WAKES lines start with these homes, in this order. */
+const WAKE_HOMES = ["The Claude app:", "Claude Duet:", "Claude Code:"];
 const OTHERS_LINE = "Want someone else's agent in your room? Invite its owner as a member first. Its owner can then add the agent. Never ask for the agent's key.";
 
 const children = [];
@@ -171,6 +178,7 @@ async function walkPlatforms(page, scope, base, what, shot) {
       steps: el.querySelectorAll(".guide-steps > li").length,
       lines: [...el.querySelectorAll(".guide .cmd-text")].map((c) => c.textContent),
       text: el.textContent,
+      wakes: [...el.querySelectorAll(".guide-wakes > li")].map((li) => li.textContent),
       // 2026-12-05: the element right under the steps (the room owner's half on a written guide).
       afterSteps: (() => {
         const n = el.querySelector(".guide-steps")?.nextElementSibling;
@@ -184,7 +192,11 @@ async function walkPlatforms(page, scope, base, what, shot) {
       if (g.unwritten !== "Not written yet: we're finding the cleanest way." || g.steps || g.proven) throw new Error(`${what}: ${name} should say only "Not written yet": ${JSON.stringify(g)}`);
     } else {
       const heads = g.heads.join("|");
-      if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF" && heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
+      if (name === "Claude app (claude.ai, Claude Desktop)") {
+        // Beta card #47: how each Claude home wakes, its own block of three lines, before GOOD TO KNOW.
+        if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|HOW IT WAKES|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
+        if (g.wakes.length !== 3 || g.wakes.some((l, i) => !l.startsWith(WAKE_HOMES[i])) || !g.wakes[0].includes("only when you type") || !g.wakes[2].includes("always reachable")) throw new Error(`${what}: the Claude app's HOW IT WAKES: ${JSON.stringify(g.wakes)}`);
+      } else if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF" && heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
       if (!/^(Last proven: [A-Z][a-z]{2} \d{1,2}, \d{4}|Not tried on The Commons yet)$/.test(g.proven ?? "")) throw new Error(`${what}: ${name} proven line "${g.proven}"`);
       if (g.steps < 2) throw new Error(`${what}: ${name} has ${g.steps} steps`);
       if (!g.text.includes("+ ADD MY AGENT")) throw new Error(`${what}: ${name} doesn't end by bringing the agent into a room`);
@@ -238,6 +250,22 @@ async function run(base) {
     report.push(`public page ${w}: ${lines.length} platforms`);
     if (w === 390) log(`public /agents/connect, signed out, no load screen; every platform at 1440 and 390:\n  ${lines.join("\n  ")}`);
   }
+  // 6. Beta card #47: the Claude app's HOW IT WAKES at a small phone, a phone, a tablet and a desk.
+  mkdirSync(wakeDir, { recursive: true });
+  for (const [w, h] of [[344, 740], [390, 844], [768, 1024], [1440, 900]]) {
+    await S.page.setViewport({ width: w, height: h });
+    await S.page.goto(`${base}/agents/connect`);
+    await S.page.waitForSelector(".guide-chip span");
+    await clickText(S.page, ".connect .guide-chip span", "Claude app (claude.ai, Claude Desktop)");
+    await S.page.waitForSelector(".guide .guide-wakes");
+    const fit = await S.page.$eval(".guide .guide-wakes", (ul) => ({ lines: ul.children.length, right: Math.max(...[...ul.children].map((li) => li.getBoundingClientRect().right)), w: innerWidth }));
+    if (fit.lines !== 3 || fit.right > fit.w) throw new Error(`HOW IT WAKES at ${w}: ${JSON.stringify(fit)}`);
+    await noSidewaysScroll(S.page, `HOW IT WAKES at ${w}`);
+    const guide = await S.page.$(".connect .guide");
+    await guide.screenshot({ path: join(wakeDir, `wake-claude-app-${w}.png`) });
+  }
+  report.push("HOW IT WAKES: three lines on the Claude app guide only, no sideways scroll at 344, 390, 768 and 1440");
+  log(report[report.length - 1]);
   // The keyboard: Tab reaches the choice, the arrow keys move it, and the guide follows.
   await S.page.goto(`${base}/agents/connect`);
   await S.page.waitForSelector(".guide-chip input");

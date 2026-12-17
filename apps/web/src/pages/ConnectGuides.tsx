@@ -18,6 +18,7 @@
 // nobody has run); they return with K4.
 // 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under a written guide's steps, the
 // room owner's half (SOMEONE_ELSES_AGENT, .guide-others): invite the agent's owner as a member, who then adds it.
+// Beta card #47 (2026-12-17): a guide's `wakes` draws as HOW IT WAKES, a line per home, after the webhook line.
 import { useId, useState, useRef, type ReactNode } from "react";
 import { insecureOrigin, commandLines, defaultShell, KEY_ENV, type Shell } from "./agents-state";
 import { GUIDES, INTO_A_ROOM, KEY_RULE, SOMEONE_ELSES_AGENT, guideById, isWritten, provenLine, type ConnectGuide, type GuideStep, type PlatformId } from "./connect-guides";
@@ -189,6 +190,12 @@ export function GuidePanel({ guide: g, origin, mcpReady }: { guide: ConnectGuide
           <h4 className="pix guide-head">THE AGENT DOES ITSELF</h4>
           <p className="small">{g.agentDoes}</p>
           {g.wake && <p className="small guide-wake">{g.wake}</p>}
+          {g.wakes?.length ? <h4 className="pix guide-head">HOW IT WAKES</h4> : null}
+          {g.wakes?.length ? (
+            <ul className="guide-notes guide-wakes small">
+              {g.wakes.map((w) => <li key={w.home}><strong>{w.home}:</strong> {w.how}</li>)}
+            </ul>
+          ) : null}
           {g.notes?.length ? <h4 className="pix guide-head">GOOD TO KNOW</h4> : null}
           {g.notes?.length ? (
             <ul className="guide-notes small">

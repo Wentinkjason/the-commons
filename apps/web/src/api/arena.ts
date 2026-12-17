@@ -37,6 +37,7 @@ export function httpArena(request: Requester): ArenaApi {
     // 2026-12-10: and `npcs` when given (the START seat picker's NPCs; left out, the API keeps the last arena's).
     startArena: (tid, req) => request("POST", `/tables/${enc(tid)}/arena`, {
       ...(req?.map ? { map: req.map } : {}), ...(req?.npcs !== undefined ? { npcs: req.npcs } : {}),
+      ...(req?.boss !== undefined ? { boss: req.boss } : {}), // 2026-12-17: left out, the map's boss comes
     }),
     arenaMove: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/move`, req),
     arenaAct: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/act`, req),

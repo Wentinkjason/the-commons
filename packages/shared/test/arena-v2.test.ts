@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ARENA_ABILITIES, ARENA_ABILITY_KEYS, ARENA_ACTIONS, ARENA_COLOURS, ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS,
-  ARENA_MAPS, ARENA_SENTENCES as S, ARENA_SPRITES, HERO_CLASSES, SYSTEM_LINE_KINDS, SYSTEM_LINE_WORDS, UNIT_STATS, actHero, arenaAbilityBody, arenaLineSystems, isSiteVoiced,
+  ARENA_MAPS, ARENA_SENTENCES as S, ARENA_SPRITES, BOSS_SPECIAL_KEYS, HERO_CLASSES, SYSTEM_LINE_KINDS, SYSTEM_LINE_WORDS, UNIT_STATS, actHero, arenaAbilityBody, arenaLineSystems, isSiteVoiced,
   arenaText, arenaView, backHex, currentUnit, hexKey, isActive, legalFor, moveHero, offsetToAxial, playBotTurn, speedOf, startArena,
   stateOfView, systemLineBody, unitKit, validateSprite, engineApi, exitHeroes, heroOf, healTargets, logWords, pathCosts,
   type ArenaState, type ArenaUnit, type ArenaUnitKind, type Draw, type Hex, type HeroKind,
@@ -54,8 +54,8 @@ describe("the classes are data (arena-classes.ts)", () => {
     expect(new Set(keys).size).toBe(keys.length);
     expect([...ARENA_ABILITY_KEYS]).toEqual(keys);
     for (const k of keys) expect(k).toMatch(/^[a-z]+$/);
-    expect([...ARENA_ACTIONS]).toEqual(["attack", "heal", "wait", ...keys]);
-    expect(SYSTEM_LINE_WORDS.ability).toEqual(keys);
+    expect([...ARENA_ACTIONS]).toEqual(["attack", "heal", "wait", "use", ...keys]);
+    expect(SYSTEM_LINE_WORDS.ability).toEqual([...keys, ...BOSS_SPECIAL_KEYS]); // 2026-12-17: the bosses' specials roll too
     for (const k of ARENA_HEROES) {
       const c = HERO_CLASSES[k];
       expect(c.key).toBe(k);

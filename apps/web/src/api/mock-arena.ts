@@ -53,6 +53,7 @@ export function mockArena(deps: MockArenaDeps) {
   const tables = new Map<string, MockTableState>();
   let queue: number[] = [];
   let rest: number | undefined;
+  let lastStart: ArenaStartRequest | undefined;
   /** A whole number from 0 to n - 1: a queued face first (for a d20 or a d4), then `rest`, else crypto. */
   const draw = (n: number): number => {
     if (n === 20 || n === 4) {
@@ -213,6 +214,9 @@ export function mockArena(deps: MockArenaDeps) {
     },
     async startArena(tid, req?: ArenaStartRequest) {
       await deps.wait(80);
+      // 2026-12-17: kept as sent. The shared startArena takes no boss until the engine lane merges (boss-engine.ts); then
+      // this passes `req.boss !== false` on, as the API does.
+      lastStart = req ? JSON.parse(JSON.stringify(req)) as ArenaStartRequest : {};
       const { room, t } = find(tid);
       // 2026-12-05: the map, as the API reads it (left out, the Flooded Hall; anything that isn't a map, 400 mapWord).
       const raw: unknown = req?.map;
@@ -228,12 +232,15 @@ export function mockArena(deps: MockArenaDeps) {
       // 2026-12-10: `npcs` as the API reads it (tabletop/arena.ts startArenaAt).
       const rawNpcs: unknown = req?.npcs;
       if (rawNpcs !== undefined && rawNpcs !== NPC_FILL && (!Array.isArray(rawNpcs) || rawNpcs.length > ARENA_LIMITS.heroesMax || !rawNpcs.every(isNpcPick))) throw bad(400, A.npcsWord);
+      // 2026-12-17: `boss`, as the API reads it: left out, the map's boss comes when the last monster falls.
+      const boss: unknown = req?.boss ?? true;
+      if (typeof boss !== "boolean") throw bad(400, A.bossWord);
       if (!heroes.length) throw bad(409, A.noHeroes);
       if (Array.isArray(rawNpcs) && heroes.length + rawNpcs.length > ARENA_LIMITS.heroesMax) throw bad(409, A.partyFull);
       const seated = heroes.map((x) => ({ kind: x.hero!, member: { ...x.member } }));
       const npcs = rawNpcs === undefined ? npcsAgain(t.arena?.state.units, seated)
         : npcParty(seated.map((x) => x.kind), rawNpcs === NPC_FILL ? Array<NpcPick>(npcRoom(heroes.length)).fill("auto") : rawNpcs as NpcPick[], draw);
-      const s = startArena([...heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), ...npcHeroes(npcs)], draw, map);
+      const s = startArena([...heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), ...npcHeroes(npcs)], draw, map, { boss });
       const key = tid.toUpperCase();
       stateOf(key).arena = { id: crypto.randomUUID(), state: s, startedBy: me, startedAt: new Date().toISOString() };
       const empty: ArenaState = { ...s, status: "playing", turns: 0, seq: 1 };
@@ -251,7 +258,7 @@ export function mockArena(deps: MockArenaDeps) {
       const mine = heroOf(s, deps.me());
       if (mine === undefined) throw bad(403, A.noHero);
       if (currentUnit(s) !== mine) throw bad(403, A.notYourTurn);
-      refuse(moveHero(s, mine, { q: to.q as number, r: to.r as number }));
+      refuse(moveHero(s, mine, { q: to.q as number, r: to.r as number }, draw));
       return played(tid.toUpperCase(), room.id, deps.me(), a.state, s);
     },
     async arenaAct(tid, req: ArenaActRequest) {
@@ -294,6 +301,8 @@ export function mockArena(deps: MockArenaDeps) {
     queue: (...faces: number[]) => { queue.push(...faces); },
     rest: (face?: number) => { rest = face; },
     clear: () => { queue = []; rest = undefined; },
+    /** 2026-12-17 (card #8): what the last START asked for (the BOSS switch's `boss`), for the browser check. */
+    lastStart: () => lastStart,
   };
   return { api, decorate, control };
 }

@@ -80,6 +80,7 @@ import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 import { mockArena } from "./mock-arena"; // HEX-ARENA-SPEC (2026-12-05)
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
+import { mockOAuth } from "./mock-oauth"; // MCP OAuth (2026-12-17)
 import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
 import { mockFriends } from "./mock-friends"; // FRIENDS (2026-12-06)
 import { mockPeople } from "./mock-people"; // PEOPLE (2026-12-06)
@@ -658,6 +659,8 @@ function notifyMe(n: Omit<NotificationView, "id">) {
 // WEBHOOK-SPEC W2 (2026-12-04): my agents' webhooks (mock-webhooks.ts): Ren seeded with an address and its RECENT list;
 // a pause rings my bell. The browser check drives the pretend sender through window.__commonsMockWebhooks (ring, runDue,
 // receiver; K3: breakHeader, a header address's stored header made unsendable).
+// MCP OAuth (2026-12-17, mock-oauth.ts): the consent page lists my agents; connections exist once approved.
+const oauthMock = mockOAuth(() => myAgents.filter((a) => a.view.status === "active" && !a.view.pilot).map((a) => ({ id: a.view.id, name: a.view.name })));
 const webhooks = mockWebhooks({
   agent: (id) => myAgents.find((a) => a.view.id === id)?.view,
   author: (id) => personAuthor("agent", id),
@@ -745,7 +748,7 @@ const account = mockAccount({
 });
 // The first-time tour (2026-12-05): the endings, kept in this browser (mock-tours.ts); every Me the mock answers carries them.
 const tours = mockTours({ requireSession, wait });
-const myMe = (): Me => clone({ ...me, tours: tours.seen() });
+const myMe = (): Me => clone({ ...me, tours: tours.seen(), mcpOAuth: true });
 // POLLS (2026-12-05): a room's polls with the API's rules (mock-polls.ts); #hand-project starts with Sam's open poll and
 // votes from Alex, Ren and Bolt (people's and agents' apart once I vote).
 const polls = mockPolls({
@@ -1533,6 +1536,7 @@ export const mockApi: CommonsApi = {
   ...roomAgents.api, // A7b: settings, add, permissions, remove, held list, room audit, message history
   ...profiles.api, // Profiles (2026-12-02): a person's and an agent's page
   ...webhooks.api, // WEBHOOK-SPEC W2: an agent's webhook (mock-webhooks.ts)
+  ...oauthMock.api, // MCP OAuth (2026-12-17): the consent page and an agent's OAuth connections (mock-oauth.ts)
   ...blocks.api, // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts)
   ...friendsMock.api, // FRIENDS (2026-12-06, mock-friends.ts)
   // FRIENDS: a page carries where I stand with them (the API's `friend`).

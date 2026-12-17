@@ -38,7 +38,7 @@ import {
   PerspectiveCamera, PointLight, Quaternion, Raycaster, RepeatWrapping, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { ARENA_COLOURS, ARENA_FIGURES, ARENA_SPRITES, PALETTE, UNIT_STATS, hexKey, type ArenaMapKey, type ArenaUnitKind } from "@commons/shared";
+import { ARENA_COLOURS, ARENA_FIGURES, ARENA_SPRITES, PALETTE, UNIT_STATS, hexKey, isBossKind, type ArenaMapKey, type ArenaUnitKind } from "@commons/shared";
 import { mergedMesh } from "../games/voxels";
 import { createFrameScheduler, type Hold } from "../games/frame-scheduler";
 import { watchHolds } from "../games/board-holds";
@@ -51,11 +51,18 @@ import {
   CAMERA_HOLD_MS, cameraWeight, createAnimQueue, drawnState, effectLight, effectVoxels, flinch, hop, isExchange, kindColour, lunge, riseOf, topple, IMPACT,
   type AnimEvent, type AnimNow, type DrawnState, type P3,
 } from "./arena-anim";
+import { figureMesh } from "./arena3d-boss"; // 2026-12-17 (card #8): a figure from its sprite, a boss's from its 32x32 look
+// 2026-12-17 (card #8, the arena bosses): the boss's marks, ground and props (boss3d.ts) and its stage beats' voxels and
+// camera (boss-anim.ts): the entrance, the rise, a phase, a mark landing in its special's look, a crash, the fall.
+import { createBoss3D, type Boss3DScene } from "./boss3d";
+import { BELL_HEX, stageFocus, stageLight, stageVoxels, type StagePlaces } from "./boss-anim";
 
 type DrawnUnitLike = DrawnState["units"][number];
 
 export interface Arena3DUnit {
   kind: ArenaUnitKind; side: "hero" | "monster"; q: number; r: number; hp: number; down?: boolean; out?: boolean;
+  /** 2026-12-17: a boss's look (packages/shared bossLook: "base", "phase3", "dazed"); its figure is built from it. */
+  look?: string;
   /** 2026-12-11: its max HP when the party scaling gave it its own (ArenaUnit.maxHp); absent, its kind's. */
   maxHp?: number;
   /** Standing statuses (arena v2, arena-anim.ts statusLooks): vanished (drawn dim, sparkling), shielded (a ring of light). */
@@ -68,6 +75,8 @@ export interface Arena3DUnit {
   bubble?: boolean; guarded?: boolean;
   /** Where it faces (arena v2's backstab), as a direction {q, r}: a small arrow at its base. */
   facing?: { q: number; r: number };
+  /** 2026-12-17: a dazed boss sinks one voxel (the Cairn-King's slump; its pebbles are boss3d.ts's). */
+  dazed?: boolean;
 }
 export interface Arena3DScene {
   map: ArenaMapKey;
@@ -85,6 +94,8 @@ export interface Arena3DScene {
   pending?: string;
   /** On a backstabber's turn: the hex behind each monster in reach (hex keys), ringed in violet. */
   behind?: readonly string[];
+  /** 2026-12-17: the boss's marks, ground, props and cues (boss3d.ts). */
+  boss?: Boss3DScene;
 }
 export interface Arena3DOptions {
   /** Reduced motion (the setting or the browser's): animations near instant, no camera moves. setMotion changes it. */
@@ -147,6 +158,8 @@ export interface Arena3D {
   placed(): { unit: number; q: number; r: number; down: boolean; x: number; y: number }[];
   /** The lit hexes and target hexes as drawn (hex keys). */
   marks(): { lit: string[]; targets: string[]; now?: string; cursor?: string; pending?: string };
+  /** 2026-12-17: the hex under this client point (a boss mark's card on hover or tap), if any. */
+  hexAt(x: number, y: number): { q: number; r: number } | undefined;
   stats(): Arena3DStats;
   dispose(): void;
 }
@@ -260,7 +273,7 @@ function pixelTexture(data: Uint8Array): DataTexture {
 }
 
 /** A kind's figure mesh: its sprite in cubes, merged, instanced; which unit each instance is. */
-interface KindMesh { mesh: InstancedMesh; fig: SpriteFigure; triangles: number; units: number[]; capacity: number }
+interface KindMesh { mesh: InstancedMesh; fig: SpriteFigure; triangles: number; units: number[]; capacity: number; look?: string }
 
 export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): Arena3D {
   // Throws when WebGL can't start; the page falls back to the flat map.
@@ -336,15 +349,18 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
   // ---------------------------------------------------------------- figures
   const figMat = own(new MeshLambertMaterial({ vertexColors: true }));
   const kinds = new Map<ArenaUnitKind, KindMesh>();
-  function kindMesh(kind: ArenaUnitKind, need: number): KindMesh {
+  function kindMesh(kind: ArenaUnitKind, need: number, look?: string): KindMesh {
     let km = kinds.get(kind);
-    if (km && km.capacity >= need) return km;
-    // The sprite as it is now (ARENA_SPRITES is read here, when the kind first stands on the board).
-    // (2026-12-09: a kind's 3D figure grid where it differs from its token: the Necromancer's, its 2D outline dropped.)
-    const fig = km?.fig ?? spriteFigure(ARENA_FIGURES[kind] ?? ARENA_SPRITES[kind]);
-    const merged = mergedMesh(fig.cubes, (c) => letterColour(c.ch, c.shade * FIGURE_LIFT));
-    const g = km ? km.mesh.geometry : own(geometryOf(merged));
-    if (km) { scene.remove(km.mesh); km.mesh.dispose(); }
+    // 2026-12-17 (card #8): a boss's look changing (a phase, dazed) is a new figure; more room keeps the one it has.
+    const same = !!km && km.look === look;
+    if (km && same && km.capacity >= need) return km;
+    // The sprite as it is now (ARENA_SPRITES is read here, when the kind first stands on the board; a boss's 32x32 look,
+    // arena3d-boss.ts figureMesh).
+    const built = same ? undefined : figureMesh(kind, look, FIGURE_LIFT);
+    const fig = built ? built.fig : km!.fig;
+    const triangles = built ? built.merged.triangles : km!.triangles;
+    const g = built ? own(geometryOf(built.merged)) : km!.mesh.geometry;
+    if (km) { scene.remove(km.mesh); km.mesh.dispose(); if (built) km.mesh.geometry.dispose(); }
     const capacity = Math.max(CAPACITY, need);
     const mesh = new InstancedMesh(g, figMat, capacity);
     mesh.count = 0;
@@ -353,7 +369,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     mesh.frustumCulled = false; // its instances stand all over the board, and the board is in view
     for (let i = 0; i < capacity; i++) mesh.setColorAt(i, WHITE);
     scene.add(mesh);
-    km = { mesh, fig, triangles: merged.triangles, units: [], capacity };
+    km = { mesh, fig, triangles, units: [], capacity, look };
     kinds.set(kind, km);
     return km;
   }
@@ -384,6 +400,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
   const fills = new InstancedMesh(own(flatHex(HEX_R - 0.9)), own(new MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false })), MARKS);
   const rings = new InstancedMesh(own(flatHex(HEX_R - 0.7, HEX_R - 2.1)), own(new MeshBasicMaterial()), MARKS);
   for (const m of [fills, rings]) { m.count = 0; m.frustumCulled = false; owned.push(m); scene.add(m); }
+  const bossLayer = createBoss3D(scene, own); // 2026-12-17: the boss's marks, ground and props
 
   // ---------------------------------------------------------------- effects (arena-anim.ts effectVoxels: bolts, bursts, light)
   // Two meshes of small cubes, two draw calls whatever plays: solid (debris, droplets, dust) and glow (added to what is
@@ -474,7 +491,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     const shown = drawnUnits(disp.units);
     const need = new Map<ArenaUnitKind, number>();
     for (const i of shown) need.set(s.units[i].kind, (need.get(s.units[i].kind) ?? 0) + 1);
-    for (const [k, n] of need) kindMesh(k, n);
+    for (const [k, n] of need) kindMesh(k, n, s.units.find((x) => x.kind === k)?.look); // a boss's look (one boss a map)
     let nh = 0, nm = 0, nb = 0;
     nowGem.count = 0;
     figureTriangles = 0;
@@ -565,6 +582,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
         lift -= sunk * (km.fig.height * VOXEL + BASE_H + 1);
         if (sunk) tint0 = 0.55 * sunk;
       }
+      if (s.units[i].dazed) lift -= VOXEL; // 2026-12-17: a dazed boss slumps
       const slot = km.units.length;
       km.units.push(i);
       figureTriangles += km.triangles;
@@ -665,7 +683,20 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     const ev = animNow?.event;
     const actor = ev ? (ev.kind === "swap" ? ev.unit : ev.unit) : undefined;
     const drawsFx = ev && ev.kind !== "swap" && (ev.kind !== "walk" || ev.how === "dash");
-    if (s && ev && drawsFx && actor !== undefined && disp.units[actor]) {
+    if (s && ev && ev.kind === "stage" && layout) {
+      // 2026-12-17: a boss's beat (boss-anim.ts): its hexes' floors, its centre (the Bell's two notes ring from the Bell),
+      // the boss's chest and the harmed unit's.
+      const boss = ev.unit >= 0 && disp.units[ev.unit] ? chestOf(disp.units, ev.unit) : undefined;
+      const bell = ev.beat === "land" && (ev.special === "lownote" || ev.special === "highnote");
+      const sp: StagePlaces = {
+        floors: (ev.hexes ?? []).map(floorOfHex), hex: APOTHEM * 2,
+        ...(ev.at ? { at: floorOfHex(ev.at) } : bell ? { at: floorOfHex(BELL_HEX) } : boss ? { at: boss.floor } : {}),
+        ...(boss ? { chest: boss.chest, bossFloor: boss.floor } : {}),
+        ...(ev.target !== undefined && disp.units[ev.target] ? { target: chestOf(disp.units, ev.target).chest } : {}),
+      };
+      for (const v of stageVoxels(ev, animNow!.t, sp)) put(v.x, v.y, v.z, v.size, v.colour, !!v.glow);
+      light = stageLight(ev, animNow!.t, sp);
+    } else if (s && ev && ev.kind !== "stage" && drawsFx && actor !== undefined && disp.units[actor]) {
       const target = "target" in ev ? ev.target : ev.unit;
       let a = chestOf(disp.units, actor);
       let b = disp.units[target] ? chestOf(disp.units, target) : a;
@@ -773,6 +804,15 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
         }
       }
     }
+    if (s?.boss && layout) {
+      // 2026-12-17: the boss's standing glyphs (a lane's stop, a crash wall, props, embers, my "!", a dazed boss's pebbles).
+      bossLayer.standing(layout, s.boss, put, (i) => {
+        const d = disp.units[i];
+        if (!d || d.down || !s.units[i]) return undefined;
+        const f = feetOf(d);
+        return [f.x, f.floor + BASE_H + (kinds.get(s.units[i].kind)?.fig.height ?? 14) * VOXEL, f.z];
+      });
+    }
     flashLight.intensity = light && !reduced ? FLASH * light.strength : 0;
     if (light) { flashLight.position.set(light.at[0], light.at[1], light.at[2]); flashLight.color.setHex(light.colour); }
     fx.count = n;
@@ -819,6 +859,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     if (s.pending) { fill(s.pending, CREAM); ring(s.pending, CREAM, 0.8, 0.16); }
     if (s.cursor) ring(s.cursor, CREAM, 0.72, 0.18);
     for (const k of s.behind ?? []) { ring(k, VIOLET, 0.86, 0.1); ring(k, VIOLET, 0.7, 0.1); }
+    bossLayer.draw(layout, s.boss); // 2026-12-17: the boss's marks, ground and props, under the moves' own fills
     fills.count = nf;
     rings.count = nr;
     for (const m of [fills, rings]) {
@@ -928,7 +969,10 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       // The fight camera's goal: in on an exchange (and CAMERA_HOLD_MS after), out otherwise; never under reduced
       // motion, never while a finger or the mouse is down on the board (the person's camera wins).
       const ex = animNow && isExchange(animNow.event) ? animNow.event : undefined;
-      const areaEv = animNow && animNow.event.kind === "area" ? animNow.event : undefined;
+      const areaEv = animNow && animNow.event.kind === "area" ? animNow.event
+        : animNow && animNow.event.kind === "stage" && current && !reduced ? stageFocus(animNow.event, current.units) // 2026-12-17: a boss's beat
+        // and a boss coming up out of its hex: the camera stays in on it (its 32x32 look is the moment).
+        : animNow && animNow.event.kind === "raise" && current && !reduced && isBossKind(current.units[animNow.event.unit]?.kind) ? { center: animNow.event.at, radius: 1.6 } : undefined;
       if (areaEv && current && layout) {
         // An area: the camera leans in on its center, far enough back to hold its whole radius.
         const c = floorOfHex(areaEv.center);
@@ -1124,7 +1168,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     request();
   }
   /** An event this scene can draw: every unit it names is on the board. */
-  const validEvent = (e: AnimEvent, s: Arena3DScene) =>
+  const validEvent = (e: AnimEvent, s: Arena3DScene) => e.kind === "stage" || // 2026-12-17: a boss's beat names hexes, not always a unit
     !!s.units[e.unit] && (!("target" in e) || !!s.units[e.target]) && (e.kind !== "area" || e.targets.every((t) => !!s.units[t]));
 
   resize();
@@ -1208,6 +1252,11 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       });
     },
     marks: () => ({ ...marks, lit: [...marks.lit], targets: [...marks.targets] }),
+    hexAt(x, y) {
+      const ray = rayAt(x, y);
+      const hit = layout && ray ? rayHex(layout, ray.o, ray.d) : undefined;
+      return hit ? { q: hit.hex.hex.q, r: hit.hex.hex.r } : undefined;
+    },
     figureAt: (x, y) => figureAt(x, y, 0),
     stats: () => ({
       frames: sched.frames(), drawCalls: lastFrame.calls, frameTriangles: lastFrame.triangles,

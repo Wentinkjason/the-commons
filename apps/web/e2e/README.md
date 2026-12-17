@@ -1,5 +1,33 @@
 # Browser checks (`apps/web/e2e`)
 
+**THE BOSSES' ART (2026-12-17, card #8, the art lane):** `arena-boss-art.mjs` (vite's dev server, no API, about two
+minutes) opens `arena-boss-art.html` (`src/arena/boss-art-lab.tsx`: the REAL ArenaBoard with one boss in a given look
+beside a Knight and an Ogre, the Knight's turn, every free hex within two of the boss lit, the boss a target; no table
+can reach a boss until the engine lane lands). FLAT, every look of every boss, at 780 and again at 390 px (a phone):
+the look drawn is the one asked for, the art takes no tap, every lit hex it overlaps is still what a tap meets (its
+middle and six points round it) and is outlined over the art (full strength off the boss, 30% across its own pixels),
+the Knight's token is the Knight's; with the Knight on the hex the art rises over, the same; a hover on the boss's hex
+shows the unit card with its 32x32 look. 3D: each boss's base look and the other looks, the
+camera slid and zoomed onto the three: draw calls, triangles (the shadow pass included) and the boss's height on screen
+beside the Knight's and the Ogre's. No browser errors. Shots `flat-<boss>-<look>[-close|-card].png` and
+`3d-<boss>-<look>.png` in `out/arena-boss-art/` (or `BOSS_ART_OUT`; never committed). `BOSS_ART_ONLY=flat | 3d` runs one half.
+
+**THE ARENA BOSSES, THE WEB (2026-12-17, card #8; the owner: "I want the boss fights to feel like boss fights"):**
+`arena-boss.mjs` (one vite dev server in mock mode, a few minutes; `ARENA_BOSS_ONLY=fixtures|plays|widths|card|reduce|start`,
+`ARENA_BOSS_FX=<keys>`) draws every boss fixture (`src/arena/boss-fixtures.ts`, the REAL ArenaPanel on the picture page
+`arena-boss-lab.html`) at 1440 (mouse) and 390 (touch) in 3D and FLAT: the boss bar inside the pane with 44 px controls, each
+pending mark's hexes as danger with a lane's stop and a crash wall apart, my hero in a mark with the MOVE cue and its "!",
+USE first in the action bar on a prop; then each "play" (the entrance, the rise twice: the floor breaking and the figure
+coming up; a landing for every boss, a phase, the crash, the fall) frozen mid-beat (3D) or mid-effect (FLAT) with its
+stage banner; 344, 768 and 1024 with no sideways scroll; the mark card on hover (FLAT and 3D) and tap (390); reduced
+motion (the words, no flash, no landing, the 3D beat over in under a second); and START on the mock app: BOSS beside the
+map picker, on by default, naming the map's boss, sent as `boss`; then a REAL mock fight on the Cairn Field, FLAT, the
+dice steered through `window.__commonsMockArena` (every d20 and d4 a 1, but a 20 queued before each of my knight's
+attacks): the regulars down, the entrance's line then the rise's, the marks and the MOVE cue, a phase, the fall's words,
+won; pictured at each beat (`live-*-1440.png`). Shots in `C:\Users\jason\.ren\commons\bosses\web\` (or `ARENA_BOSS_OUT`;
+never committed). The picture page and the fixtures are not in the production bundle (vite builds index.html and
+avatar.html only; checked by building and searching the output for the page's and the fixtures' names).
+
 **AGENTS POST PICTURES (2026-12-11, Beta card #48):** `agent-pictures.mjs` (real dev API, files on, under a minute after
 the build) makes Dana, a room and her agent Painter over the API (PICTURES on, added to the room); Painter posts a
 640 x 360 PNG drawn by Chrome over MCP (post_message with `pictures`, a caption and a description). Dana opens the room

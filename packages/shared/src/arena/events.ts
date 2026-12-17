@@ -5,8 +5,11 @@ import type { StoredSystemLine } from "../index.js"; // type only: index re-expo
 import type { Hex } from "./hex.js";
 import { ARENA_LIMITS } from "./units.js";
 import type { ArenaReason, ArenaState, ArenaStatus } from "./state.js";
+import type { BossLogEntry } from "./boss.js";
 
 export type ArenaLogEntry =
+  // 2026-12-17: what a boss fight adds (boss.ts).
+  | BossLogEntry
   | { n: number; t: "start"; round: number }
   | { n: number; t: "round"; round: number }
   // Arena v2: `how` for a move that isn't the turn's walk: a `shove` (the engine's shove; no class uses it now), a `dash`, a `blink`.
@@ -55,7 +58,8 @@ export function log(s: ArenaState, e: Record<string, unknown>): void {
 /**
  * The stored lines (StoredSystemLine's `system`) for the log entries a write added: the start (every initiative d20 and
  * bonus), every roll (an attack's d20 and `versus`, a heal's d4), the end, and (2026-12-05) right after the end its
- * tally (`arena.tally`: each hero's felled, dealt and healed). Moves and waits post none. The API's one
+ * tally (`arena.tally`: each hero's felled, dealt and healed). 2026-12-17: a boss's moments (`arena.boss`: it is coming, it
+ * rose, each phase, its fall). Moves and waits post none. The API's one
  * writer (tabletop/arena.ts) and the web's mock both build them here, so they are the same lines.
  */
 export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState, added: readonly ArenaLogEntry[]): StoredSystemLine[] {
@@ -87,6 +91,10 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.by, ability: e.ability, target: e.unit });
     } else if (e.t === "swap") {
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.unit, ability: e.ability, target: e.other });
+    } else if (e.t === "boss") {
+      out.push({ kind: "arena.boss", tableId, arenaId, boss: e.boss, beat: e.beat, count: e.round });
+    } else if (e.t === "phase") {
+      out.push({ kind: "arena.boss", tableId, arenaId, boss: e.boss, beat: e.phase === 3 ? "phase3" : "phase2", count: e.round });
     } else if (e.t === "end") {
       out.push({ kind: "arena.ended", tableId, arenaId, result: e.result, count: e.round });
       // 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): one end-of-game line right after it, each hero's
