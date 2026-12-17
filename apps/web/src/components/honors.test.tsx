@@ -262,7 +262,7 @@ describe("a name or bio that says the words is not a badge (card #15, ruling 3)"
       );
     });
     await flush();
-    const main = document.querySelector("main.profile-page")!;
+    const main = document.querySelector(".profile-page")!; // card #34: the hub is a ShellPage body now, not a <main>
     expect(main.querySelector(".profile-name")!.textContent).toBe("Ren Founding member");
     expect(main.textContent).toContain("Founding member since Dec 1, 2026. Architect.");
     expect(main.querySelector(".honor-chip, ul.honors, [data-honor]")).toBeNull();

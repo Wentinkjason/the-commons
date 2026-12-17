@@ -92,7 +92,7 @@ export function SiteColorsEditor({ value, template, accent, onChange }: {
     </div>
     <div className="corner-theme-options" role="group" aria-label="Site colour presets">
       <button type="button" className="btn corner-theme-choice" aria-pressed={!value} onClick={() => onChange(undefined)}>
-        <SiteSwatch colors={cornerTemplateSiteColors(template, accent)} /><span>Match my Corner theme</span><small>{CORNER_PRESETS[template].name}</small>
+        <SiteSwatch colors={cornerTemplateSiteColors(template, accent)} /><span>Match your Corner theme</span><small>{CORNER_PRESETS[template].name}</small>
       </button>
       {SITE_THEME_PRESET_IDS.map((k) => <button key={k} type="button" className="btn corner-theme-choice"
         aria-pressed={!!value && sameSiteColors(value, SITE_THEME_PRESETS[k].colors)} onClick={() => onChange({ ...SITE_THEME_PRESETS[k].colors })}>
@@ -317,7 +317,7 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
   }
   function updatePictures(images: CornerImageRefs) { if (draft) change({ ...draft, images }); }
   async function removePicture(fileId: string) {
-    if (busy || !window.confirm("Delete this picture from My Corner? It will disappear from every Corner look using it.")) return;
+    if (busy || !window.confirm("Delete this picture from your Corner? It will disappear from every Corner look using it.")) return;
     setBusy(true);
     try {
       await api.removeFile(fileId, { now: true });
@@ -341,7 +341,7 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
     if (draft.pins.length >= CORNER_PIN_MAX) { setNote("Remove one existing pin first."); return; }
     change({ ...draft, pins: [...draft.pins, p] }); setPinText("");
   }
-  if (!view) return owner && unavailable ? <p className="muted small">My Corner is unavailable. Refresh to reopen it.</p> : null;
+  if (!view) return owner && unavailable ? <p className="muted small">Your Corner is unavailable. Refresh to reopen it.</p> : null;
   const shown = preview ?? view;
   const active = CORNER_PRESETS[shown.template];
   const { palette } = active;
@@ -359,7 +359,7 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
       data-shelf={shown.design?.shelfStyle ?? "outlined"} data-radius={shown.design?.radius ?? "soft"}
       data-density={shown.design?.density ?? "cozy"} style={css} aria-labelledby="pc-heading">
       <header className="corner-top">
-        <div><h2 id="pc-heading" className="pix">{owner ? "MY CORNER" : "CORNER"}</h2><p className="small">{CORNER_PRESETS[shown.template].name} · {CORNER_PRESETS[shown.template].feel}</p></div>
+        <div><h2 id="pc-heading" className="pix">{owner ? "YOUR CORNER" : "CORNER"}</h2><p className="small">{CORNER_PRESETS[shown.template].name} · {CORNER_PRESETS[shown.template].feel}</p></div>
         {owner && view.editor && <div className="corner-controls">
           <button type="button" className="btn pix" onClick={() => setDesk((value) => !value)} aria-pressed={desk}>MY DESK</button>
           {!editing && <button type="button" className="btn pix" onClick={openEditor}>{view.editor.version ? "EDIT CORNER" : "SET UP CORNER"}</button>}

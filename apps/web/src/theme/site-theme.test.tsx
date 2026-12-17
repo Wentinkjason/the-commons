@@ -129,13 +129,13 @@ describe("the editor's readability guard", () => {
     const onChange = await editor(brown);
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(button("RESET TO DEFAULT THEME")).toBeTruthy();
-    for (const name of ["Match my Corner theme", "Classic blue", "Warm brown", "Pink", "Forest", "Midnight", "High contrast"]) {
+    for (const name of ["Match your Corner theme", "Classic blue", "Warm brown", "Pink", "Forest", "Midnight", "High contrast"]) {
       expect(button(name), name).toBeTruthy();
     }
     expect(button("Warm brown").getAttribute("aria-pressed")).toBe("true");
     act(() => button("Pink").click());
     expect(onChange.mock.calls[0][0]).toEqual(pink);
-    act(() => button("Match my Corner theme").click());
+    act(() => button("Match your Corner theme").click());
     expect(onChange.mock.calls[1][0]).toBeUndefined();
     expect(document.querySelectorAll('input[type="color"]')).toHaveLength(5);
   });

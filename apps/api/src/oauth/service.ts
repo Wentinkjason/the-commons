@@ -60,7 +60,7 @@ export const ENDED_CLIENT_KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 /** Round 3, item 2: live grants one person may hold at once (each pins a client against eviction). */
 export const LIVE_GRANTS_PER_PERSON = 20;
 export const TOO_MANY_GRANTS =
-  `You have ${LIVE_GRANTS_PER_PERSON} apps signed in as your agents already. REVOKE one you no longer use on My agents, then try again.`;
+  `You have ${LIVE_GRANTS_PER_PERSON} apps signed in as your agents already. REVOKE one you no longer use on YOUR AGENTS, then try again.`;
 /** Round 3, item 4: a client_id that no longer exists (unused too long, or never finished a sign-in). */
 export const CLIENT_EXPIRED = "This app's connection to The Commons has expired. Remove it in the app and add it again.";
 /** A client with no grant this long after it registered is swept. */

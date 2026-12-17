@@ -1,5 +1,51 @@
 # Browser checks (`apps/web/e2e`)
 
+**PROFILE, YOUR AGENTS AND A CORNER IN THE SHELL (2026-12-17, UX walk cards #34 and #41: "I clicked a menu item and
+fell off the site"):** `shell-pages.mjs` (mock bundle, about two minutes) opens /profile, /agents, my own /u/<id> and
+/u/u_sam by address at 344, 390, 768, 1280 and 1440: the spine (beside the page from 768, behind the centre header's ☰
+on a phone, which opens it), the lit item (ME, YOUR AGENTS, YOUR CORNER, PEOPLE), the bell in the centre's header, no
+sideways scroll, no browser errors. At 1280 x 551: + NEW AGENT on screen on first load, the count said once, no SIGN OUT
+beside SAVE, YOUR AGENTS from PEOPLE and Back to PEOPLE; with the tours on, the first click on + NEW AGENT opens the form
+and no tour comes up over it. It fails on the code before the change. Shots in `SHELL_PAGES_OUT` (or a temp folder;
+never committed). `lib/me-menu.mjs` gained `clickSpine(page, sel)` (a spine link at any width, through the ☰ drawer on
+a phone): the pages' "◀ ROOMS" crumbs are gone, so agents.mjs, agents-in-rooms.mjs and webhook.mjs leave YOUR AGENTS
+by the spine's HOME (which asks first while a key or secret box is open, as the crumb did); public-rooms.mjs and
+beta-gate.mjs sign out through the ME menu; profiles.mjs finds a hub's card as `.profile-page` (not `main.`).
+
+**THE ROOM'S FILE SETTINGS UNDER THE GEAR (2026-12-17, walk card #39):** `files.mjs` step 10 now checks the owner's member
+panel holds no files settings, opens the header's ⚙ > FILES…, reads "<n> MB of 1 GB used in this room. Yours: <n> MB of
+341 MB." and the three choices, saves Owner and mods, and closes it with Escape (shot `files-settings-1280.png`).
+**ONE ROOM HEADER, ONE NAME EACH, THE SIGN-UP WELCOME (2026-12-17, the fresh-eyes walk's cards #36, #37, #39):**
+`room-head.mjs` (mock bundle, built twice: the second with `VITE_SIGNUP_MODE=invite`; about four minutes) opens
+#hand-project on CHAT, BOARD, DOCS and POLLS at 344, 390, 768 and 1440 px: PRIVATE, + INVITE, + ADD MY AGENT and the
+settings gear on screen in the header on every tab, the same header controls on all four, no sideways scroll (before
+the card BOARD, DOCS and POLLS drew a shorter header of their own). On DOCS, + NEW DOCUMENT's kinds read "a diagram
+from simple text" and "a chart from a data table" with Mermaid and Vega-Lite in small print. The ME menu reads PROFILE,
+YOUR AGENTS, SIGN OUT. Signed out in invite mode, `/signup?code=...` leads with "You've been invited. Welcome to The
+Commons!" and the code in its box; `/signup` says "The Commons is invite-only right now." Shots
+`room-head-<tab>-<width>.png`, `docs-kinds-<width>.png`, `me-menu-<width>.png`, `signup-{code,nocode}-<width>.png` in
+`ROOM_HEAD_OUT` or a temp folder. `beta-gate.mjs` expects the welcome on code links too, and the selectors that read
+MY AGENTS (`spaces.mjs`, `connect-guides.mjs`) read YOUR AGENTS.
+**TICK SEVERAL NAMES IN THE @ LIST (2026-12-17, Beta card #32, the owner: "just a checkbox comes up next to each name"):**
+`mention-ticks.mjs` (real dev API on the production bundle, about two minutes) seats Avery in a room with Blake Ash, Cora
+Sun and Avery's agent Scout Bot. At 1440 (mouse: a click on a box, Shift+Enter, ADD 3), 768 (keyboard only: arrows and
+Shift+Enter, Enter adds; Escape first adds nothing and drops the tick), 390 and 344 (touch: each box and ADD 3 at least
+44 px, SEND tapped) Avery ticks all three with the filter typed between, adds them with one press and sends: the POST
+carries exactly three `mentions` ids (two people, one agent) and the stored message's agentMentions holds the agent. A
+single pick is still one Enter. Shots `mention-ticks-<width>.png` (three ticked) and `-sent.png` in
+`C:\Users\jason\.ren\commons\mentions\` (or `MENTION_TICKS_OUT`). `agents-in-rooms.mjs` now finds the list's options as
+`.mentions li[role=option]` (the list is a `ul` inside the `.mentions` popup, with the footer under it).
+**+ ADD MY AGENT IN THE ROOM'S HEADER (2026-12-17, beta testers K and Kevin: the member column folds away in split
+screen and narrow windows):** `add-agent-door.mjs` (mock bundle, a few minutes) opens #hand-project and The Sunken
+Library at 344, 390, 768 (touch), 1024, 1280 and 1440 px. It first prints where + ADD MY AGENT is reachable without the
+door (the member column at 1280 and 1440, 1 click; behind the header's "N ☺" drawer below 1101, 2 clicks), then checks
+the door beside + INVITE: on screen with no click, a tabbable button named "Add my agent", 44 px on touch, no sideways
+scroll closed or open, Enter opens the column's own popover (Bench Bot with ADD, the explainer) inside the screen,
+Escape closes it with focus back on the door; at 1440 the column's button is still there and the two look different.
+At 390 and 1440, ADD from the door puts the agent in #arcade's AGENTS list, and #workroom's door shows the "owner and
+mods" refusal with who can change it. No browser errors. Shots `add-agent-door-{room,table,refused}-<width>.png` in
+`ADD_AGENT_DOOR_OUT` (or a temp folder; never committed).
+
 **THE BOSSES' ART (2026-12-17, card #8, the art lane):** `arena-boss-art.mjs` (vite's dev server, no API, about two
 minutes) opens `arena-boss-art.html` (`src/arena/boss-art-lab.tsx`: the REAL ArenaBoard with one boss in a given look
 beside a Knight and an Ogre, the Knight's turn, every free hex within two of the boss lit, the boss a target; no table

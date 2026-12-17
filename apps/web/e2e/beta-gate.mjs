@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "./lib/chrome.mjs"; // puppeteer-core, launching without a failed Windows logon
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { build, preview } from "vite";
+import { meMenuItem } from "./lib/me-menu.mjs"; // card #41: SIGN OUT is in the ME menu only
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -129,12 +130,19 @@ async function clickText(page, selector, text) {
 
 const noLoadScreen = (page) => page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T });
 
-/** The invite-mode sign-up page: the plain line and the code field (filled from ?code= when the link carried one). */
+/**
+ * The invite-mode sign-up page: the plain line and the code field (filled from ?code= when the link carried one).
+ * Walk card #37 (2026-12-17): a link with a code is welcomed ("You've been invited"), never told invite-only.
+ */
 async function signupPage(page, url) {
   await page.goto(url);
   await noLoadScreen(page);
-  await page.waitForFunction((t) => document.querySelector(".invite-only")?.textContent?.trim() === t, { timeout: T }, INVITE_ONLY);
-  await page.waitForFunction((t) => document.querySelector(".invite-only-next")?.textContent?.trim() === t, { timeout: T }, INVITE_ONLY_NEXT);
+  const [cls, line, next] = new URL(url).searchParams.get("code")
+    ? [".invite-welcome", INVITED, INVITED_NEXT] : [".invite-only", INVITE_ONLY, INVITE_ONLY_NEXT];
+  await page.waitForFunction((s, t) => document.querySelector(s)?.textContent?.trim() === t, { timeout: T }, cls, line);
+  await page.waitForFunction((s, t) => document.querySelector(s)?.textContent?.trim() === t, { timeout: T }, `${cls}-next`, next);
+  const other = cls === ".invite-only" ? ".invite-welcome" : ".invite-only";
+  if (await page.$(other)) throw new Error(`sign-up at ${url} shows ${other} too`);
   await page.waitForSelector('input[name="inviteCode"]');
 }
 
@@ -182,6 +190,8 @@ const errorIs = (page, text) => page.waitForFunction((t, invalid, invalidNext) =
 // the code's sentence, so the line is there for that person; it is said to everyone alike).
 const INVALID_NEXT = "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link. Already have an account? Sign in instead.";
 const INVITE_ONLY_NEXT = "You need an invite code from someone already here: the link they send fills it in.";
+const INVITED = "You've been invited. Welcome to The Commons!"; // walk card #37: a link with a code
+const INVITED_NEXT = "Your invite code is already in the box below. Fill in the rest to make your account.";
 
 async function noSidewaysScroll(page, what) {
   const fit = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, w: innerWidth }));
@@ -347,7 +357,7 @@ async function realFlow() {
   await E.page.waitForSelector('input[name="inviteCode"]');
   const codeValue = () => E.page.$eval('input[name="inviteCode"]', (el) => el.value);
   if ((await codeValue()) !== outage) throw new Error(`mode request failing: the code field holds "${await codeValue()}"`);
-  if (await E.page.$(".invite-only")) throw new Error("mode request failing: the page claims invite-only without knowing");
+  if (await E.page.$(".invite-only, .invite-welcome")) throw new Error("mode request failing: the page claims invite-only (or welcomes) without knowing");
   await clickText(E.page, ".auth-page a", "Sign in");
   await E.page.waitForFunction((c) => location.pathname === "/signin" && new URLSearchParams(location.search).get("code") === c, { timeout: T }, outage);
   await clickText(E.page, ".auth-page a", "Make an account");
@@ -413,7 +423,7 @@ async function realFlow() {
     await fillSignup(S.page, `Width ${w}`, `w${w}-${stamp}@example.com`);
     await errorIs(S.page, INVALID);
     await noSidewaysScroll(S.page, `sign-up ${w}`);
-    for (const sel of [".invite-only", 'input[name="inviteCode"]', 'input[autocomplete="nickname"]', 'input[type="email"]', 'input[type="password"]', ".form-error", "button[type=submit]"]) await withinWidth(S.page, sel, `sign-up ${w}`);
+    for (const sel of [".invite-welcome", 'input[name="inviteCode"]', 'input[autocomplete="nickname"]', 'input[type="email"]', 'input[type="password"]', ".form-error", "button[type=submit]"]) await withinWidth(S.page, sel, `sign-up ${w}`);
     await S.page.screenshot({ path: join(outDir, `beta-signup-${w}.png`) });
 
     await P.page.setViewport({ width: w, height: h });
@@ -470,7 +480,7 @@ async function mockFlow() {
   await clickText(M.page, "button", "DONE");
   // Sign out and back up through the in-page links (the mock keeps its invites in memory, so no reloads from here).
   await clickText(M.page, "a", "PROFILE");
-  await clickText(M.page, "button", "SIGN OUT");
+  await meMenuItem(M.page, "signout"); // card #41: SIGN OUT is in the ME menu only (PROFILE is in the shell), not beside SAVE
   await M.page.waitForFunction(() => location.pathname === "/signin");
   await clickText(M.page, "a", "Make an account");
   await M.page.waitForFunction((t) => document.querySelector(".invite-only")?.textContent?.trim() === t, { timeout: T }, INVITE_ONLY);

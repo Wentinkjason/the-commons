@@ -62,7 +62,7 @@ describe("+ ADD MY AGENT refusals say who can change it and where", () => {
     expect(addRefusalHelp(403, "A direct message has no agents", {})).toEqual({
       text: "A direct message has no agents.", next: "Agents join group rooms: bring yours into one of those instead.",
     });
-    expect(addRefusalHelp(404, "Agent not found", {})).toEqual({ text: "That agent no longer exists.", next: "Your agents are on MY AGENTS." });
+    expect(addRefusalHelp(404, "Agent not found", {})).toEqual({ text: "That agent no longer exists.", next: "Your agents are listed on YOUR AGENTS." });
     expect(addRefusalHelp(500, "Internal error", {})).toEqual({ text: "Internal error" });
     expect(addRefusalHelp(404, "Room not found", {})).toEqual({ text: "Room not found" });
     // Keyed on the status as well: the same words with another status are left as they came.

@@ -67,6 +67,20 @@ export function showInviteField(state: SignupModeState, code: string): boolean {
   return code.trim() !== "";
 }
 
+/**
+ * Walk card #37 (2026-12-17): the sign-up door's lead line in invite mode. A link that carried a code is welcomed
+ * ("invited": the code is sitting in the box, so "invite-only" read like a refusal); with no code in the link the
+ * page says it is invite-only, as before. Outside invite mode (open, or the mode not known) it says neither.
+ */
+export function signupDoor(state: SignupModeState, linkCode: string | null): "invited" | "invite-only" | undefined {
+  if (state !== "invite") return undefined;
+  return linkCode?.trim() ? "invited" : "invite-only";
+}
+
+/** The welcome when the link carried a code, and the line under it. */
+export const SIGNUP_INVITED_LINE = "You've been invited. Welcome to The Commons!";
+export const SIGNUP_INVITED_NEXT = "Your invite code is already in the box below. Fill in the rest to make your account.";
+
 /** The sign-up body's code part: any non-empty code, whatever the mode (the API ignores, and never spends, it in open mode). */
 export function signupCode(code: string): { inviteCode?: string } {
   const c = code.trim();

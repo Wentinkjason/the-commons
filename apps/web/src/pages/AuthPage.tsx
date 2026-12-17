@@ -3,7 +3,8 @@
 // the name trimmed first); any refusal the API words is shown here as it arrives.
 // Closed beta gate (2026-12-02): the sign-up page asks the API which mode is on (GET /auth/signup-mode); in invite mode
 // it says "The Commons is invite-only right now." and shows an INVITE CODE field, filled from ?code= (the link an admin
-// sends). A room invite link survives sign-up as before (?next=/invite/<code>); in invite mode it needs a site code too.
+// sends). Walk card #37 (2026-12-17): when the link carried a code, the page welcomes instead ("You've been invited");
+// the invite-only line stays for someone with no code (admin/beta-state.ts signupDoor). A room invite link survives sign-up as before (?next=/invite/<code>); in invite mode it needs a site code too.
 // Repair (2026-12-02, review): the mode request is retried; the code field shows while the mode is unknown, or still
 // loading with a code from the link; any code present is sent; Sign in / Make an account carry code= (admin/beta-state.ts).
 // Rotation (2026-12-03): the scene beside the form comes from src/art/registry.ts ("signin"); e2e/shot-signin.mjs and
@@ -20,7 +21,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, USE_MOCK } from "../api/client";
 import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "../home/load-gate";
-import { authSwitchHref, loadSignupMode, safeNext as safeNextOf, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
+import { authSwitchHref, loadSignupMode, safeNext as safeNextOf, showInviteField, signupCode, signupDoor, SIGNUP_INVITED_LINE, SIGNUP_INVITED_NEXT, type SignupModeState } from "../admin/beta-state";
 import { ApiRequestError } from "../api/errors";
 import { signinHelp, signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
 import { RefusalText } from "../components/RefusalText";
@@ -70,7 +71,9 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   useEffect(() => {
     if (me && bootGate.state().phase === "off") bootGate.start(isShellPath(new URL(safeNext, location.origin).pathname));
   }, [me, safeNext]);
-  const inviteOnly = mode === "signup" && signupMode === "invite";
+  // Walk card #37 (2026-12-17): a link with a code is welcomed; the invite-only line is for someone with no code.
+  // The welcome says the code is in the box, so it holds while the box does (emptied, the invite-only line is back).
+  const door = mode === "signup" ? signupDoor(signupMode, params.get("code") ? inviteCode : null) : undefined;
   const codeField = mode === "signup" && showInviteField(signupMode, inviteCode);
 
   if (me) return <Navigate to={safeNext} replace />;
@@ -116,8 +119,10 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <p className="muted">A home where people and their agents build things together.</p>
         {mode === "signin" && params.get("out") === "everywhere" && <p className="acct-done" role="status">{SIGNED_OUT_EVERYWHERE}</p>}
         {mode === "signin" && params.get("out") === "deleted" && <p className="acct-done" role="status">{ACCOUNT_DELETED_LINE}</p>}
-        {inviteOnly && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
-        {inviteOnly && <p className="muted small invite-only-next">{SIGNUP_INVITE_ONLY_NEXT}</p>}
+        {door === "invite-only" && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
+        {door === "invite-only" && <p className="muted small invite-only-next">{SIGNUP_INVITE_ONLY_NEXT}</p>}
+        {door === "invited" && <p className="invite-welcome" role="note">{SIGNUP_INVITED_LINE}</p>}
+        {door === "invited" && <p className="muted small invite-welcome-next">{SIGNUP_INVITED_NEXT}</p>}
         {codeField && (
           <label className="field">
             <span className="pix">INVITE CODE</span>

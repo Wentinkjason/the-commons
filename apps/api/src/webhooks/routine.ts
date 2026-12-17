@@ -33,7 +33,7 @@ const utcMinute = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 
  * Only these words and numbers: nothing else can reach it (its inputs are the notice's own columns).
  */
 export function routineText(n: { ping: boolean; kinds: readonly WebhookKind[]; count: number; firstAt: string; eventId: string }): string {
-  if (n.ping) return `The Commons: a TEST ring from the My agents page at ${utcMinute(n.firstAt)} (event ${n.eventId}).`;
+  if (n.ping) return `The Commons: a TEST ring from the YOUR AGENTS page at ${utcMinute(n.firstAt)} (event ${n.eventId}).`;
   const words = (k: WebhookKind, many: boolean) => (ROUTINE_KIND_WORDS[k] ?? [k, k])[many ? 1 : 0];
   const what = n.kinds.length === 1
     ? `${n.count} ${words(n.kinds[0], n.count !== 1)}`

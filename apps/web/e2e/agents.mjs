@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
-import { meMenuItem } from "./lib/me-menu.mjs";
+import { clickSpine, meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -256,7 +256,7 @@ async function realFlow({ base }) {
   await meMenuItem(page, "agents");
   await page.waitForFunction(() => location.pathname === "/agents");
   await page.waitForFunction(() => document.body.textContent.includes("No agents yet."));
-  log("signed up as Avery; the me menu's MY AGENTS opens /agents (no agents yet)");
+  log("signed up as Avery; the me menu's YOUR AGENTS opens /agents (no agents yet)");
 
   // Create, with a sprite drawn in the agent frame.
   await clickText(page, "button", "+ NEW AGENT");
@@ -681,7 +681,7 @@ async function mockFlow() {
   await labelInput.type(long);
   await clickText(M.page, ".agent-edit button", "SAVE");
   await M.page.waitForFunction((l) => document.body.textContent.includes(l) && !document.querySelector(".agent-edit"), { timeout: T }, long);
-  await clickText(M.page, "a", "◀ ROOMS");
+  await clickSpine(M.page, "a.spine-mark"); // card #34: the page is in the shell; its "◀ ROOMS" crumb went
   await clickText(M.page, ".roomlist a", "hand-project");
   await M.page.waitForFunction((l) => document.querySelector('.memberpanel .member .agent-tag[data-tip*="Jason"]')?.getAttribute("data-tip")?.includes(l), { timeout: T }, long);
   const wide = await tipOnScreen(M.page, ren, "mock member panel 1280, 59-character label");
@@ -783,12 +783,12 @@ async function oneKeyAtATime(page, mbase) {
 
   // Leaving with the box open asks first: dismiss stays, accept leaves and the key is gone.
   page.once("dialog", (d) => void d.dismiss());
-  await clickText(page, "a", "◀ ROOMS");
+  await clickSpine(page, "a.spine-mark"); // card #34: the shell's HOME asks the same question
   await sleep(300);
   if (new URL(page.url()).pathname !== "/agents" || (await keyNow()) !== renKey2) throw new Error("dismissing the leave question left the page or lost the key");
   let asked = "";
   page.once("dialog", (d) => { asked = d.message(); void d.accept(); });
-  await clickText(page, "a", "◀ ROOMS");
+  await clickSpine(page, "a.spine-mark"); // card #34: the shell's HOME asks the same question
   await page.waitForFunction(() => location.pathname === "/", { timeout: T });
   if (!asked.includes("key box is still open")) throw new Error(`leave question: ${asked}`);
   if (await page.evaluate((k) => document.documentElement.outerHTML.includes(k), renKey2)) throw new Error("the key is still in the page after leaving");

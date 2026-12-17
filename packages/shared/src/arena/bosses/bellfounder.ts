@@ -83,6 +83,7 @@ export const BELLFOUNDER: BossRule = {
   map: "bellfounders-floor",
   author: "Sunny",
   hp: 20,
+  soloHp: 12, // alone at 20 he beat 9 heroes in 10 who reached him (docs/HEX-ARENA-SPEC.md "Bosses"; the owner's yes, 2026-12-17)
   anchors: [[10, 4], [11, 4], [10, 3], [10, 5], [9, 3], [9, 5], [11, 3], [11, 5]],
   entrance: [
     "Every shadow on the floor leans toward the pit. Above it, the Great Bell swings once and makes no sound.",

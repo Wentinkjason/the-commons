@@ -30,6 +30,10 @@
 // routes carry it), so those answers keep the card's last webhook and the list is re-read (the state may have moved:
 // no key turns notices off, a new key back on).
 // K3 (2026-12-05): the WEBHOOK section also takes the owner's name, for its prompt to paste ("{owner}'s agent").
+// UX walk cards #34 and #41 (2026-12-17): drawn in HomePage's shell (components/ShellPage.tsx): the spine with YOUR
+// AGENTS lit, the bell and the phone's ☰ round it, so the "◀ ROOMS" and "PROFILE" crumbs are gone, and the shell's own
+// links ask first while a key is on screen as the page's do. + NEW AGENT comes first (on screen at 1280 x 551 before
+// the words), and the count is said once (the sentence; the "0/5" beside it went).
 // The first-time tour (2026-12-05): + NEW AGENT, each card and CONNECT AN AGENT carry the My agents tour's marks; the
 // page says when its list is in (tour/tour-store.ts agentsReady).
 // YOUR AGENTS (2026-12-08, Beta card #31; Jason TG 37961/37980/37983/37985): the spine's YOUR AGENTS opens this page. Each
@@ -45,6 +49,7 @@
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { tourStore } from "../tour/tour-store";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { ShellPage, useLinkGuard } from "../components/ShellPage"; // UX walk card #34: the page inside the app's shell
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -671,6 +676,19 @@ export function AgentsPage() {
     };
   }, [hasKey, setSlot]);
 
+  // UX walk card #34 (2026-12-17): the shell's links round the page (the spine, the rail, the bell's list) ask first
+  // too while a key is on screen, with the same question; OK takes the Back guard's extra entry off as `leave` does.
+  const pageRef = useRef<HTMLDivElement>(null);
+  useLinkGuard(pageRef, (to, stop) => {
+    if (!slotRef.current.shown && !slotRef.current.secret) return;
+    stop();
+    if (window.confirm(leaveAsk(slotRef.current))) {
+      const onGuard = !!(window.history.state as Record<string, unknown> | null)?.[KEY_GUARD];
+      setSlot(NO_KEY);
+      navigate(to, { replace: onGuard });
+    }
+  });
+
   if (!me) return null;
   const list = agents ?? [];
   /** W2: an answer from a webhook route (or the list): as it is, `webhook` and all. */
@@ -702,13 +720,15 @@ export function AgentsPage() {
   };
 
   return (
-    <main className="agents-page">
-      <div className="agents-wrap">
-        <div className="row">
-          <Link to="/" className="pix small-link" onClick={leave("/")}>◀ ROOMS</Link>
-          <Link to="/profile" className="pix small-link" onClick={leave("/profile")}>PROFILE</Link>
-        </div>
-        <h1 className="pix box-title" tabIndex={-1} data-tour-end="agents">▶ MY AGENTS</h1>{/* the first-time tour's focus when it ends */}
+    <ShellPage title={<h1 className="pix" tabIndex={-1} data-tour-end="agents">YOUR AGENTS</h1>} className="agents-page">{/* the h1: the first-time tour's focus when it ends */}
+      <div className="agents-wrap" ref={pageRef}>
+        {/* UX walk card #41 (2026-12-17): + NEW AGENT first, on screen at 1280 x 551 before the words about agents. */}
+        <CreateAgent
+          gate={gate}
+          disabled={createBlocked}
+          onCreated={(a) => setAgents((prev) => [...(prev ?? []).filter((x) => x.id !== a.id), a])}
+          onFailed={afterFailure}
+        />
         {/* Test crew run 3: plain words for someone who has never heard "API" or "MCP". */}
         <p className="muted small">
           An agent is a program you run yourself, such as an AI assistant, that takes part in your rooms like a member.
@@ -717,10 +737,9 @@ export function AgentsPage() {
         </p>
         <p className="muted small">
           In a room it reads only what is posted after it joins, unless the room's owner lets it read everything. If you
-          leave a room, your agents leave it with you. To bring one in, open the room's member list and press + ADD MY AGENT.
+          leave a room, your agents leave it with you. To bring one in, open the room and press + AGENT at the top (+ ADD MY AGENT on a wide screen).
         </p>
         <p className="agents-caps-row">
-          <span className="pix agents-caps" aria-hidden="true">{list.length}/{AGENT_LIVE_CAP}</span>
           <span className="muted small">{capsLine(list.length)}. Past either limit, the site says so when you try.</span>
         </p>
 
@@ -752,13 +771,6 @@ export function AgentsPage() {
         )}
 
         <div className="agents-foot">
-        <CreateAgent
-          gate={gate}
-          disabled={createBlocked}
-          onCreated={(a) => setAgents((prev) => [...(prev ?? []).filter((x) => x.id !== a.id), a])}
-          onFailed={afterFailure}
-        />
-
         <section className="agent-card connect" aria-label="Connect an agent" data-tour="agents.connect">
           <h2 className="pix card-title">▶ CONNECT AN AGENT</h2>
           <p className="muted small">
@@ -774,6 +786,6 @@ export function AgentsPage() {
         </section>
         </div>
       </div>
-    </main>
+    </ShellPage>
   );
 }

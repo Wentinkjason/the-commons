@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
 import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS } from "@commons/shared";
 import {
-  ADD_EXPLAINER, AGENT_SETTINGS_DEFAULTS, INVITE_HELP, INVITE_HELP_TITLE, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  ADD_EXPLAINER, addEmptyLine, addAgentWithScope, MINE_FAILED, offersReadAll, READ_ALL_LABEL, READ_ALL_MEANING, readMine, AGENT_SETTINGS_DEFAULTS, INVITE_HELP, INVITE_HELP_TITLE, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
   permissionLine, presenceById, presenceLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
   TRUSTED_EXPLAINER, TRUSTED_TAG, canTrust, isTrusted, trustButton,
 } from "./room-agents";
@@ -243,6 +243,57 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
       "Turning posts, reactions or work off, or \"only when mentioned\", also applies to Sam's other agents here (Bolt, Quill). Turning them back on is done one agent at a time.",
     );
     expect(ADD_EXPLAINER.join(" ")).toContain("If you leave this room, your agents leave with you.");
+  });
+  it("a failed read of my agents is a failure, never an empty list (2026-12-17: it read \"You have no agents yet\")", async () => {
+    const one = { id: "a1", name: "Bolt" } as AgentView;
+    expect(await readMine(async () => [one])).toEqual({ agents: [one] });
+    expect(await readMine(async () => [])).toEqual({ agents: [] });
+    expect(await readMine(async () => { throw new Error("network down"); })).toEqual({ failed: true });
+    expect(MINE_FAILED).toBe("Couldn't load your agents.");
+  });
+  it("\"Let it read everything\" is offered to the room's owner only (the API's owner-only rule for full)", () => {
+    expect(offersReadAll("owner")).toBe(true);
+    expect(offersReadAll("mod")).toBe(false);
+    expect(offersReadAll("member")).toBe(false);
+    expect(offersReadAll("guest")).toBe(false);
+    expect(offersReadAll(undefined)).toBe(false);
+    expect(READ_ALL_LABEL).toBe("Let it read everything");
+    expect(READ_ALL_MEANING).toBe("It can also read messages posted before it joined.");
+  });
+  it("the box left unticked means no, for an agent whose old full scope comes back with it too (cold review, 2026-12-17)", async () => {
+    const run = async (scope: "full" | "since_join", readAll: boolean | undefined, narrow = async (): Promise<unknown> => undefined) => {
+      const calls: string[] = [];
+      const r = await addAgentWithScope({
+        add: async () => { calls.push("add"); return { agent: { scope } } as unknown as Pick<RoomMember, "agent">; },
+        widen: async () => { calls.push("widen"); }, narrow: async () => { calls.push("narrow"); return narrow(); },
+      }, readAll, "Quill");
+      return { calls, r };
+    };
+    expect((await run("full", false)).calls).toEqual(["add", "narrow"]);
+    expect((await run("since_join", false)).calls).toEqual(["add"]);
+    expect((await run("full", undefined)).calls).toEqual(["add"]); // no box was shown: a mod or a member changes nothing
+    expect((await run("full", false, async () => { throw new Error("offline"); })).r.scopeError)
+      .toBe("Quill is in the room and can still read everything, as it could when it was here before: offline");
+  });
+  it("adding with the box ticked: the add, then the existing permission PATCH; a failed PATCH says so plainly", async () => {
+    const calls: string[] = [];
+    const io = (widen: () => Promise<unknown>) => ({ add: async () => { calls.push("add"); return undefined; }, widen: async () => { calls.push("widen"); return widen(); }, narrow: async () => { calls.push("narrow"); } });
+    // Box off (everyone's default, and the only way for a mod or a member): no PATCH at all.
+    expect(await addAgentWithScope(io(async () => undefined), false, "Bolt")).toEqual({});
+    expect(calls).toEqual(["add"]);
+    calls.length = 0;
+    expect(await addAgentWithScope(io(async () => undefined), true, "Bolt")).toEqual({});
+    expect(calls).toEqual(["add", "widen"]);
+    const denied = await addAgentWithScope(io(async () => { throw new Error("Only the room owner can give an agent full scope"); }), true, "Bolt");
+    expect(denied.scopeError).toBe("Bolt is in the room, but it still reads only messages posted after it joined: Only the room owner can give an agent full scope");
+    // A refused add throws as before (the caller shows the refusal); nothing is widened.
+    calls.length = 0;
+    await expect(addAgentWithScope({ add: async () => { throw new Error("no"); }, widen: async () => { calls.push("widen"); }, narrow: async () => { calls.push("narrow"); } }, true, "Bolt")).rejects.toThrow("no");
+    expect(calls).toEqual([]);
+  });
+  it("+ ADD MY AGENT with nothing to offer says what to do next (2026-12-17, the header's door)", () => {
+    expect(addEmptyLine(false)).toBe("You have no agents yet. Make one on YOUR AGENTS, then come back here and add it.");
+    expect(addEmptyLine(true)).toBe("All your agents are already here.");
   });
   it("addPanelRefusal judges by the re-read room's role as well as its settings", () => {
     const mods = { policy: "mods" as const, max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 };

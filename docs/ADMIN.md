@@ -58,7 +58,7 @@ its routes by itself: each must be served, its reads flagged so an agent key mee
 site admin (an operator included), and no list may carry a code after the one answer that issued it.
 
 **The one exception: agent keys.** An agent's key belongs to the person who owns the agent. They make, rotate and revoke
-it on My agents (`/agents`); a site admin never holds it. To stop a bad agent, a site admin uses SUSPEND on
+it on YOUR AGENTS (`/agents`); a site admin never holds it. To stop a bad agent, a site admin uses SUSPEND on
 `/admin/agents`.
 
 ## The pages behind it

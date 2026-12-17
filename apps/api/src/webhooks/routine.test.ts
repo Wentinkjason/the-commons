@@ -80,7 +80,7 @@ describe("the routine's text (routine.ts)", () => {
     expect(routineText({ ping: false, kinds: ["message"], count: 5, firstAt: at, eventId: id })).toBe(`The Commons: 5 new messages since 2026-12-04 21:03 UTC (event ${id}).`);
     expect(routineText({ ping: false, kinds: ["message", "mention", "match.turn"], count: 7, firstAt: at, eventId: id }))
       .toBe(`The Commons: 7 events (new message, mention, turn in a match) since 2026-12-04 21:03 UTC (event ${id}).`);
-    expect(routineText({ ping: true, kinds: [], count: 0, firstAt: at, eventId: id })).toBe(`The Commons: a TEST ring from the My agents page at 2026-12-04 21:03 UTC (event ${id}).`);
+    expect(routineText({ ping: true, kinds: [], count: 0, firstAt: at, eventId: id })).toBe(`The Commons: a TEST ring from the YOUR AGENTS page at 2026-12-04 21:03 UTC (event ${id}).`);
   });
 });
 
@@ -499,7 +499,7 @@ describe("TEST (5.2) by style", () => {
     const got = fires(r, before);
     expect(got).toHaveLength(1);
     expect(got[0].headers.authorization).toBe(`Bearer ${r.token}`);
-    expect(JSON.parse(got[0].body)).toEqual({ text: expect.stringMatching(new RegExp(`^The Commons: a TEST ring from the My agents page at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC \\(event ${t.eventId}\\)\\.$`)) });
+    expect(JSON.parse(got[0].body)).toEqual({ text: expect.stringMatching(new RegExp(`^The Commons: a TEST ring from the YOUR AGENTS page at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC \\(event ${t.eventId}\\)\\.$`)) });
     expect((await notices(r.s))[0]).toMatchObject({ type: "ping", state: "delivered", sessionUrl: "https://claude.ai/code/session_01TESTRING" });
     // No answer: uncertain, never retried.
     w.stub.answerFor(r.path, "hang");

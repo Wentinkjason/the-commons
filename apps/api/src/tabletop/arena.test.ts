@@ -656,6 +656,7 @@ describe("a boss: START's `boss`, its lines, and an agent in the fight over MCP"
     };
     await edit((st) => {
       for (const u of st.units) if (u.side === "monster") { u.down = true; u.hp = 0; }
+      st.units[0].hp = 5; // hurt, for the breather
       st.order = [0, 1, ...st.order.filter((i) => i > 1)]; st.at = 0; st.moved = false;
     });
     const now = async () => arenaOf(await ok(s.o.req("GET", `tables/${s.tid}`)));
@@ -663,6 +664,8 @@ describe("a boss: START's `boss`, its lines, and an agent in the fight over MCP"
 
     let a = await act({ action: "wait" });
     expect(a).toMatchObject({ status: "playing", roundLimit: 20, boss: { kind: "cairnking", status: "coming" } });
+    // The breather comes with every boss (the owner, 2026-12-17): a knight at 5 of 15 gets half of the 10 back.
+    expect(a.units[0].hp).toBe(10);
     const read = async () => JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
     let r = await read();
     expect(r.text).toContain("Boss: The Cairn-King is coming: it rises at (6,4) when this round ends, with 22 HP");

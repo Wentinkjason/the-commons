@@ -1,4 +1,4 @@
-// /profile — name, bio, my picture (PATCH /me) and sign out.
+// /profile — name, bio, my picture (PATCH /me).
 // MY PICTURE (Beta card #35, 2026-12-10): right under the head, the pixel sprite editor agents use (components/MyPicture.tsx),
 // saved at once; it replaced the AVATAR placeholder ("Photo upload and the pixel sprite editor land here").
 // Test crew run 2 (bug 12): the name limit is the API's (packages/shared), counted the same way; the API's refusals
@@ -22,6 +22,9 @@
 // The first-time tour (2026-12-05): TOURS, with SHOW ME AROUND AGAIN (Tours below), after PASSWORD AND SIGN-IN.
 // Wide pages (2026-12-09, docs/UX-WALK.md: a 420 px box on a bare screen at 1440): from 1100 px the box is up to 1160 px
 // in two columns, the card's fields and SAVE | PASSWORD AND SIGN-IN and the sections after it (Profiles.css).
+// UX walk cards #34 and #41 (2026-12-17): drawn in HomePage's shell (components/ShellPage.tsx): the spine with ME lit,
+// the bell and the phone's ☰ round it, so the "◀ ROOMS" crumb is gone, and the shell's links ask before unsaved changes
+// are left as the page's own do. SIGN OUT left the form's SAVE row (an easy misclick beside SAVE): it is in the ME menu.
 import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, PASSWORD_MIN, SIGNATURE_MAX, linkHost, type BlockedPerson, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
 import { accountRefusal } from "../api/account"; // decision 11 (2026-12-04)
 import { PASSWORD_CHANGED, passwordFormProblem } from "./account-forms";
@@ -32,6 +35,7 @@ import "../components/RoomAgents.css"; // InlineConfirm's look
 import { NOBODY_BLOCKED, blockRefusal } from "../components/block-words"; // decision 7 (2026-12-04)
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ShellPage, useLinkGuard } from "../components/ShellPage"; // UX walk card #34: the page inside the app's shell
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { useAuth } from "../auth";
@@ -55,9 +59,8 @@ import { DeleteAccount } from "../legal/DeleteAccount"; // DELETE MY ACCOUNT (20
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
 
 export function ProfilePage() {
-  const { me, updateMe, logout, recheckMe } = useAuth();
+  const { me, updateMe, recheckMe } = useAuth();
   const filesOn = useFilesOn();
-  const nav = useNavigate();
   const [draft, setDraft] = useState<Draft | undefined>(() => (me ? draftOf(me) : undefined));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
@@ -69,6 +72,11 @@ export function ProfilePage() {
   useEffect(() => {
     if (note) noteRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [note]);
+  // UX walk card #34: the shell's links (the spine, the rail, the bell's list) ask before leaving unsaved changes too.
+  const formRef = useRef<HTMLFormElement>(null);
+  useLinkGuard(formRef, (_to, stop) => {
+    if (me && draft && Object.keys(patchOf(me, draft)).length > 0 && !window.confirm("Leave without saving your changes?")) stop();
+  });
   if (!me || !draft) return null;
   const set = (change: Partial<Draft>) => setDraft({ ...draft, ...change });
   const dirty = Object.keys(patchOf(me, draft)).length > 0;
@@ -117,16 +125,12 @@ export function ProfilePage() {
   }
 
   return (
-    <main className="center-page">
-      <form className="box profile" onSubmit={save}>
+    <ShellPage title={<h1 className="pix">PROFILE</h1>} className="center-page">
+      <form className="box profile" onSubmit={save} ref={formRef}>
         {/* Wide pages (2026-12-09): two columns from 1100 px (Profiles.css .profile-cols), what's on my card on the left
             with SAVE, the account's own sections (saved at once) on the right; one column in the same order below. */}
         <div className="profile-cols">
         <div className="profile-col">
-        <div className="row">
-          <Link to="/" className="pix small-link" onClick={guardLeave}>◀ ROOMS</Link>
-        </div>
-        <h1 className="pix box-title">▶ PROFILE</h1>
         <div className="profile-head">
           <Avatar name={draft.displayName || me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={72} />
           <div>
@@ -166,7 +170,6 @@ export function ProfilePage() {
         {note && <div ref={noteRef} id="pe-note" className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>{note.text}</div>}
         <div className="row">
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>
-          <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
         </div>
         <div className="profile-col profile-col-side">
@@ -204,7 +207,7 @@ export function ProfilePage() {
         </div>
         </div>
       </form>
-    </main>
+    </ShellPage>
   );
 }
 
@@ -435,7 +438,7 @@ export function Tours({ dirty }: { dirty: boolean }) {
   return (
     <section className="profile-tours" aria-labelledby="pe-tours-h">
       <h2 id="pe-tours-h" className="pix box-title">▶ TOURS</h2>
-      <p className="muted small" id="pe-tours-help">The tour of the home page, a room and My agents.</p>
+      <p className="muted small" id="pe-tours-help">The tour of the home page, a room and YOUR AGENTS.</p>
       <div className="row">
         <button type="button" className="btn btn-ghost pix" onClick={() => void again()} disabled={busy} aria-describedby="pe-tours-help">
           {busy ? "…" : "SHOW ME AROUND AGAIN"}

@@ -174,7 +174,7 @@ describe("it comes", () => {
   });
 });
 
-describe("the breather (a trial: off unless asked for)", () => {
+describe("the breather (the API asks for it with every boss; off here unless asked for)", () => {
   const hurtParty = (breather: boolean) => {
     const s = startArena([{ kind: "knight", name: "A" }, { kind: "cleric", name: "B" }, { kind: "rogue", name: "C" }], die(10), "flooded-hall", { boss: true, breather });
     for (const u of s.units) if (u.side === "monster") { u.down = true; u.hp = 0; }

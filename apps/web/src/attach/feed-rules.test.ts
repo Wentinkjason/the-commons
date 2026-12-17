@@ -10,7 +10,7 @@ import {
   ADMIN_INSTRUCTION, AGENTS_SEE_LINE, COULDNT_LOAD, FILES_WHO_WORDS, NO_LONGER_AVAILABLE, REMOVE, REMOVE_AND_REPORT, REMOVE_NOW,
   REMOVE_QUESTION, REMOVE_WHY, REPORT_PICTURE_SENT_WITH, TAP_TO_TRY, WAITING_CONNECTION, YOU_REMOVED, bigPictureWords, canDescribe,
   createSlots, deletePicturesLine, dmCoverWords, dmCovered, dmShownKey, dmUncover, downloadName, fileRemovedLine, loadFailure,
-  moreLabel, oneBox, pictureAlt, pictureGrid, reasonProblem, removeRights, removedWords, reportableRemoved, roomFilesLine,
+  moreLabel, oneBox, pictureAlt, pictureGrid, reasonProblem, removeRights, removedWords, reportableRemoved, roomFilesLine, roomFilesSettingsLine,
   sentPictures, tileSource, undoLabel, undoMinutes, viewerCount, viewerFrom, viewerWhoSees,
 } from "./feed-rules";
 
@@ -175,6 +175,9 @@ describe("feed-rules: the bell and quotes", () => {
 describe("feed-rules: the room's files and the admin page", () => {
   it("FILES 312 MB of 1 GB · yours 40 of 256 MB; the switch's words; the agents line", () => {
     expect(roomFilesLine({ usedBytes: 312 * MiB, maxBytes: 1024 * MiB, mine: { bytes: 40 * MiB, maxBytes: 256 * MiB } })).toBe("FILES 312 MB of 1 GB · yours 40 of 256 MB");
+    // Walk card #39: the owner's FILES… dialog says each part in one form.
+    expect(roomFilesSettingsLine({ usedBytes: 0, maxBytes: 1024 * MiB, mine: { bytes: 0, maxBytes: 1024 * MiB } })).toBe("0 MB of 1 GB used in this room. Yours: 0 MB of 1 GB.");
+    expect(roomFilesSettingsLine({ usedBytes: 312 * MiB, maxBytes: 1024 * MiB, mine: { bytes: 40 * MiB, maxBytes: 256 * MiB } })).toBe("312 MB of 1 GB used in this room. Yours: 40 MB of 256 MB.");
     expect(FILES_WHO_WORDS).toEqual({ members: "Members", mods: "Owner and mods", off: "Nobody" });
     expect(AGENTS_SEE_LINE).toBe("Agents can see that a picture was added, not the picture.");
   });

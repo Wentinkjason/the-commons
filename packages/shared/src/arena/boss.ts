@@ -84,8 +84,8 @@ export interface ArenaBoss {
   /** `waiting`: the regulars still stand. `coming`: marked, it rises when the round turns. `up`. `down`: beaten. */
   status: "waiting" | "coming" | "up" | "down";
   /**
-   * 2026-12-17, a trial for the owner to decide, off unless startArena's `breather` asked for it: as it is coming, every
-   * standing hero gets back half of its missing HP, rounded up (boss-engine.ts bossComing).
+   * The breather (2026-12-17, the owner's yes): the API and the mock ask startArena for it with every boss; the balance run
+   * also plays without it. As the boss is coming, every standing hero gets back half of its missing HP, rounded up (boss-engine.ts bossComing).
    */
   breather?: true;
   /** Its unit number, once up. */
@@ -193,8 +193,10 @@ export interface BossRule {
   map: ArenaMapKey;
   /** Who designed it ("Ren"), for the credit line. */
   author: string;
-  /** Solo HP; BOSS_HP_PER_HERO for each hero more. */
+  /** HP against one hero; BOSS_HP_PER_HERO for each hero more (bossHp). */
   hp: number;
+  /** Against one hero alone, in place of `hp`; a party still builds from `hp` (the Bellfounder: the owner, 2026-12-17). */
+  soloHp?: number;
   /** Where it rises, best first, as (col,row) pairs; then the engine takes the nearest open dry floor to the first. */
   anchors: readonly (readonly [number, number])[];
   /** The two entrance lines: the last regular falls; the round turns and it stands. */
@@ -230,6 +232,10 @@ export interface BossRule {
   /** Which look to draw (BOSS_LOOKS' key): "base", "phase3", "dazed". */
   look(s: ArenaState, boss: ArenaBoss): string;
 }
+
+/** A boss's HP against a party of `heroes` (everyone who started the fight, NPCs and the fallen too; counted as it rises): the one place it is worked out. */
+export const bossHp = (rule: Pick<BossRule, "hp" | "soloHp">, heroes: number): number =>
+  heroes <= 1 ? rule.soloHp ?? rule.hp : rule.hp + BOSS_HP_PER_HERO * (heroes - 1);
 
 // ---------------------------------------------------------------- the room's lines
 

@@ -4,6 +4,7 @@
 // Since a member's walk (2026-12-17): who stands at each monster spawn for a party of 1 to 5 (`roster`: named and with
 // the HP get_arena will show), the map's boss (`boss`: its name, the hex it rises on and its fallbacks, both ways), and
 // a picture that marks H1-H5, M1-M9 and B, one fixed-width column a hex.
+// Since her second walk (the same day): what a door is, in words, and the floor nobody can walk to (`unreachable`).
 // Why: every boss designer needed a map's real hexes and nobody had them; one doc mixed column,row and axial
 // coordinates. The walk: "Spawns say M1 to M9 but not which monster stands where, and the at-a-glance grid doesn't mark
 // the spawns, so I'd still need get_arena to know who I'm healing against." This reads ARENA_MAPS (arena/maps.ts), the
@@ -34,6 +35,8 @@ export interface ArenaGridHex {
   tile: ArenaTile;
   /** A wall or a pit: nothing can stand on it. */
   blocked: boolean;
+  /** Open floor that no walk from a hero's spawn can get to (the Bellfounder's bell hangs over one). */
+  unreachable?: true;
   /** "H1".."H5" (hero spawns, in seat order) or "M1".."M9" (monster spawns, in roster order), when one starts here. */
   spawn?: string;
 }
@@ -76,7 +79,7 @@ export interface ArenaMapGrid {
 
 const TILE_WORDS: Readonly<Record<ArenaTile, string>> = Object.freeze({
   floor: "floor",
-  door: "door",
+  door: "door (plays as floor, costs 1: you can stand on it; not an exit, and nothing comes in by it mid-fight)",
   water: "water (costs 2 to enter)",
   pit: "pit (BLOCKED: can't enter, sight passes)",
   wall: "wall (BLOCKED: can't enter, blocks sight)",
@@ -105,6 +108,18 @@ export function arenaMapGrid(key: ArenaMapKey): ArenaMapGrid {
     }
   });
   const columns = map.rows[0].length;
+
+  // Floor nobody can walk to: not blocked, but every way in is. Walked from the hero spawns over open tiles.
+  const open = new Map(hexes.filter((h) => !h.blocked).map((h) => [label(h.q, h.r), h]));
+  const reached = new Set(map.heroSpawns.map((s) => label(s.q, s.r)));
+  for (const at of reached) { // a Set read while it grows: each new hex is visited once
+    const { q, r } = open.get(at)!;
+    for (const [dq, dr] of [[1, 0], [-1, 0], [0, -1], [1, -1], [-1, 1], [0, 1]]) {
+      if (open.has(label(q + dq, r + dr))) reached.add(label(q + dq, r + dr));
+    }
+  }
+  const cutOff = [...open.values()].filter((h) => !reached.has(label(h.q, h.r)));
+  for (const h of cutOff) h.unreachable = true;
 
   // Who stands where: the map's roster for each party size, named and scaled as startArena (arena/turns.ts) does it.
   const roster: ArenaRosterRow[] = (Object.keys(map.roster).map(Number) as PartySize[]).sort((a, b) => a - b).map((heroes) => {
@@ -203,6 +218,10 @@ export function arenaMapGrid(key: ArenaMapKey): ArenaMapGrid {
     "### Blocked hexes inside the outer wall",
     "",
     ...inner.map((h) => `- ${h.tile}: col,row ${label(h.col, h.row)} = axial q,r ${label(h.q, h.r)}`),
+    ...(cutOff.length ? [
+      "", "### Floor nobody can walk to", "", "On purpose: open floor with no way in.", "",
+      ...cutOff.map((h) => `- ${h.tile}: col,row ${label(h.col, h.row)} = axial q,r ${label(h.q, h.r)}`),
+    ] : []),
     "",
   ].join("\n");
 

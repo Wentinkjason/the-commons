@@ -15,6 +15,8 @@
 // there's an overlay that shows a tutorial: what all the different buttons do, what all the different pages are for".
 // How to tell it works: tour/tour-state.test.ts, tour/tours.test.ts, tour/tour-card.test.tsx; e2e/tour.mjs (five widths,
 // real API and mock, keyboard alone, a second browser, SHOW ME AROUND AGAIN, the room and My agents tours).
+// UX walk card #41 (2026-12-17): a person who has pressed or typed on the page before the tour is ready keeps going: the
+// tour holds off until their next visit (tour-state.ts `acted`), so it never takes a click meant for the page.
 // What makes it stale: the load screen's or cutscene's gate, HomePage's drawers, the z-index ladder (it sits at 95:
 // above the reaction layer's 90, under the load screen's 100), or a page that draws its controls late without saying so.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -104,11 +106,30 @@ export function TourHost() {
   const cutGone = cut.phase === "off" || cut.phase === "gone";
   const seen = tour ? !!me?.tours?.[tour] : true;
 
+  // Card #41: the page (by its history entry) on which the person last pressed or typed, outside a tour's card. A click
+  // that leads to a new page is pressed on the old one (pointerdown comes before the navigation), so it never counts.
+  const [actedOn, setActedOn] = useState<string | null>(null);
+  const locKey = useRef(loc.key);
+  locKey.current = loc.key;
+  useEffect(() => {
+    const act = (e: Event) => {
+      if ((e.target as Element | null)?.closest?.(".tour-layer")) return;
+      setActedOn(locKey.current);
+    };
+    document.addEventListener("pointerdown", act, true);
+    document.addEventListener("keydown", act, true);
+    return () => {
+      document.removeEventListener("pointerdown", act, true);
+      document.removeEventListener("keydown", act, true);
+    };
+  }, []);
+  const acted = actedOn === loc.key;
+
   // Start: everything ready, then START_DELAY_MS, then (re)check for an open dialog or menu every half second.
   useEffect(() => {
     if (!tour || !shouldStart({
       tour, me, loadGone, cutGone, ready: pageReady, endedHere: tourStore.endedHere(), switchedOff: toursSwitchedOff(),
-      dialogOpen: false, open: !!open,
+      dialogOpen: false, open: !!open, acted,
     })) return;
     const path = loc.pathname;
     let timer: ReturnType<typeof setTimeout>;
@@ -121,7 +142,7 @@ export function TourHost() {
     };
     timer = setTimeout(attempt, START_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [tour, me?.id, seen, loadGone, cutGone, pageReady, endedVersion, !!open, loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tour, me?.id, seen, loadGone, cutGone, pageReady, endedVersion, !!open, loc.pathname, acted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const closeMyDrawer = () => {
     if (openedDrawer.current && tourStore.drawer() === openedDrawer.current) tourStore.setDrawer(null);

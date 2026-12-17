@@ -35,6 +35,12 @@ export interface StartAsk {
   dialogOpen: boolean;
   /** A tour is showing already (one at a time). */
   open: boolean;
+  /**
+   * UX walk card #41 (2026-12-17): the person has already pressed or typed on this page (since arriving at it). The tour
+   * waits for their next visit instead of dimming the page under a click: its first click on + NEW AGENT opened only
+   * the tour.
+   */
+  acted?: boolean;
 }
 
 /** Whether the page's tour may start now. */
@@ -42,6 +48,7 @@ export function shouldStart(a: StartAsk): boolean {
   if (!a.tour || !a.me || a.switchedOff || a.open) return false;
   if (a.me.tours[a.tour]) return false; // ended on some device
   if (a.endedHere.has(a.tour)) return false;
+  if (a.acted) return false;
   return a.loadGone && a.cutGone && a.ready && !a.dialogOpen;
 }
 

@@ -132,3 +132,34 @@
 .roommenu-item:hover, .roommenu-item:focus-visible { border-color: var(--accent); }
 /* Card #21 (2026-12-06): "offline, and a game here waits on it": the stuck game shows in the turn colour. */
 .ra-presence[data-turn-here] { color: var(--accent); }
+
+/* The + ADD MY AGENT door in the room header (2026-12-17, beta testers K and Kevin: the member column folds away below
+   1101 px, in split screen and narrow windows). Outlined in cyan beside + INVITE's amber, so at 1440, where the column's
+   dashed + ADD MY AGENT is also on screen, the two don't read as one button twice. It says "+ AGENT" up to 1600 px (+ INVITE
+   keeps only its "+" up to 900, Spaces.css), its name stays "Add my agent"; on touch the header's .voice rule makes it 44 px. */
+.ra-door { position: relative; flex: none; margin: 0; }
+.roomhead .ra-door-btn { border-color: var(--cyan); color: var(--cyan); }
+.ra-door-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 15; width: min(320px, 86vw); margin: 0;
+  background: var(--navy2); border: 2px solid var(--line); box-shadow: 4px 4px 0 var(--navy); max-height: 70vh; overflow-y: auto; }
+/* Walk card #39 (2026-12-17): "+ AGENT" up to 1600 px, not 900. On the real site the header also holds CHAT | BOARD |
+   DOCS | POLLS, and at 1440 the long door cut a 24-letter room name to 12 letters and PRIVATE to its icon
+   (e2e/room-head-real.mjs). */
+@media (max-width: 1600px) {
+  .ra-door-word { display: none; }
+}
+/* Where the header wraps (the same widths as Board.css's room tabs row), the door goes last, after the bell, so when the
+   row is full it is the door that wraps to a row of its own, never the ⚙ menu (whose popover would then hang off the
+   left edge: public-rooms.mjs). Its popover hangs from the header's right edge instead of the button's. */
+@media (max-width: 1280px) and (min-height: 501px), (max-width: 760px) {
+  .roomhead:has(> .ra-door) { position: relative; }
+  .roomhead > .ra-door { order: 9; position: static; }
+  .ra-door-pop { top: 100%; right: 8px; width: min(320px, calc(100% - 16px)); }
+}
+@media (max-width: 760px) {
+  .ra-door-pop { left: 8px; width: auto; }
+}
+/* The room owner's "Let it read everything" in the add popover (2026-12-17): a 44 px row on touch, its line under it. */
+.ra-readall { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; color: var(--cream); cursor: pointer; min-height: 32px; }
+.ra-readall input { margin-top: 3px; flex: none; width: 18px; height: 18px; }
+.ra-readall-line { display: block; margin-top: 2px; }
+@media (pointer: coarse) { .ra-readall { min-height: 44px; } }

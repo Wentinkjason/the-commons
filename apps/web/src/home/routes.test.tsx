@@ -33,8 +33,10 @@ vi.mock("../tour/TourHost", () => ({ TourHost: () => null }));
 vi.mock("../pages/HomePage", async () => {
   const { useParams } = await import("react-router-dom");
   return {
-    HomePage: ({ browse, workspace }: { browse?: boolean; workspace?: boolean }) => {
+    // UX walk card #34 (2026-12-17): a personal page (`page`) is drawn inside the shell.
+    HomePage: ({ browse, workspace, page }: { browse?: boolean; workspace?: boolean; page?: ReactElement }) => {
       const { roomId } = useParams();
+      if (page) return <div>SHELL {page}</div>;
       return <div>SHELL {browse ? "browse" : workspace ? "workspace" : roomId ? `room=${roomId}` : "home"}</div>;
     },
   };
@@ -84,8 +86,8 @@ describe("routes (main.tsx)", () => {
     expect(at("/browse")).toContain("SHELL browse");
     expect(at("/workspace")).toContain("SHELL workspace"); // SPACES-SPEC S1: WORK's landing, in the same shell
     expect(at("/invite/abc123")).toContain("INVITE");
-    expect(at("/profile")).toContain("PROFILE");
-    expect(at("/agents")).toContain("AGENTS");
+    expect(at("/profile")).toContain("SHELL <div>PROFILE"); // card #34: in the shell, not a lone page
+    expect(at("/agents")).toContain("SHELL <div>AGENTS");
     expect(at("/agents/connect")).toContain("CONNECT GUIDES"); // connect guides (2026-12-04): public, signed in too
     expect(at("/signin")).toContain("AUTH signin");
     expect(at("/signup")).toContain("AUTH signup");

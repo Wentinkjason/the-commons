@@ -939,7 +939,7 @@ describe("A3 paging and routes", () => {
     // every page of its says so in one line (a count, never the message).
     // 2026-12-05 (Ziggy's post budget): and `agentRun`, the room's chat brake (no agent has posted here: 0 of 15).
     expect(p3).toEqual({
-      messages: [], hasMore: false, beforeYouJoined: expect.stringMatching(/^1 message in this room was posted before you joined \(.+\); your read scope \(since_join\) hides it\.$/),
+      messages: [], hasMore: false, beforeYouJoined: expect.stringMatching(/^1 message in this room was posted before you joined \(.+\); your read scope \(since_join\) hides it\. Only the room's owner can let you read it\.$/),
       agentRun: { count: 0, limit: 15 },
     });
     // before still pages back, the same for people.

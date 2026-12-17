@@ -5,7 +5,6 @@
 .agents-wrap { width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .agents-wrap p { margin: 0; }
 .agents-caps-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.agents-caps { font-size: 10px; color: var(--cyan); }
 .agent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .agent-card { background: var(--navy2); border: var(--bar) solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, .25); }
 .card-title { font-size: 10px; color: var(--accent); margin: 0; font-weight: normal; }
@@ -185,7 +184,7 @@
   .agent-split > .agent-main { grid-area: main; }
   .agent-split > .agent-side { grid-area: side; border-left: 2px dashed var(--line); padding-left: 26px; }
   .agent-split > .agent-foot { grid-area: foot; }
-  .agents-foot { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px 24px; align-items: start; }
+  /* UX walk card #41 (2026-12-17): + NEW AGENT moved to the top, so CONNECT AN AGENT is alone here, full width. */
   .connect-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr;
     grid-template-areas: "intro guides" "foot guides"; gap: 14px 28px; align-items: start; }
   .connect-cols > .connect-intro { grid-area: intro; }

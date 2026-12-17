@@ -30,13 +30,15 @@ vi.mock("./LoadScreen", () => ({ LoadScreen: () => null }));
 vi.mock("./Cutscene", () => ({ Cutscene: () => null }));
 vi.mock("../art/ReactionLayer", () => ({ ReactionLayer: () => null }));
 vi.mock("../tour/TourHost", () => ({ TourHost: () => null })); // the first-time tour (2026-12-05): not this test's
-vi.mock("../pages/AgentsPage", () => ({
-  AgentsPage: () => {
+// UX walk card #34 (2026-12-17): /agents is drawn inside HomePage's shell now (its centre boundary's case, below), so
+// the app's own boundary is tried on a page still outside it: the public /agents/connect, then /rules.
+vi.mock("../pages/ConnectGuidePage", () => ({
+  ConnectGuidePage: () => {
     if (h.agentsThrow) throw new Error("a page that can't draw");
-    return <p>AGENTS DRAWN</p>;
+    return <p>CONNECT DRAWN</p>;
   },
 }));
-vi.mock("../pages/ConnectGuidePage", () => ({ ConnectGuidePage: () => <p>CONNECT DRAWN</p> }));
+vi.mock("../legal/LegalPage", () => ({ LegalPage: () => <p>RULES DRAWN</p> }));
 vi.mock("./HomeView", () => ({
   HomeView: () => {
     if (h.homeThrow) throw new Error("a centre that can't draw");
@@ -106,7 +108,7 @@ function Nav() {
 
 describe("M24: the app's error boundary (main.tsx)", () => {
   it("a page that throws while drawing shows the error page with TRY AGAIN and GO HOME, not an empty tab", async () => {
-    const host = mount(<MemoryRouter initialEntries={["/agents"]}><Nav /><App /></MemoryRouter>);
+    const host = mount(<MemoryRouter initialEntries={["/agents/connect"]}><Nav /><App /></MemoryRouter>);
     await until(host, () => !!host.querySelector("#error-title"), "the error page");
     expect(host.querySelector("#error-title")!.textContent).toBe("Something got tangled while loading.");
     const buttons = [...host.querySelectorAll("button, a")].map((b) => b.textContent);
@@ -115,17 +117,17 @@ describe("M24: the app's error boundary (main.tsx)", () => {
   });
 
   it("TRY AGAIN draws the page again; a new address clears the error too", async () => {
-    const host = mount(<MemoryRouter initialEntries={["/agents"]}><Nav /><App /></MemoryRouter>);
+    const host = mount(<MemoryRouter initialEntries={["/agents/connect"]}><Nav /><App /></MemoryRouter>);
     await until(host, () => !!host.querySelector("#error-title"), "the error page");
     h.agentsThrow = false;
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "TRY AGAIN")!;
     act(() => { retry.click(); });
-    await until(host, () => host.textContent!.includes("AGENTS DRAWN"), "the page drawn again");
+    await until(host, () => host.textContent!.includes("CONNECT DRAWN"), "the page drawn again");
     // Throwing again, then moving to another address: that page shows, not the old error.
     h.agentsThrow = true;
-    act(() => go!("/agents?again=1"));
-    act(() => go!("/agents/connect"));
-    await until(host, () => !host.querySelector("#error-title") && host.textContent!.includes("CONNECT DRAWN"), "the next page");
+    act(() => go!("/agents/connect?again=1"));
+    act(() => go!("/rules"));
+    await until(host, () => !host.querySelector("#error-title") && host.textContent!.includes("RULES DRAWN"), "the next page");
   });
 });
 

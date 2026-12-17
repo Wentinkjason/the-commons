@@ -22,7 +22,8 @@
 //     undo; the delete confirm says "...and its 9 pictures."
 //  9. (F1g) Seeded pictures (#hand-project): a content request forced to fail once says "Couldn't load this picture. TAP
 //     TO TRY AGAIN" and recovers by itself; the removed tile "Picture removed by a mod".
-// 10-11. The member panel's agents line, FILES line and the owner's switch (saved); the bell's file.removed line.
+// 10-11. The member panel's agents line (no files settings for the owner since walk card #39); the header's ⚙ > FILES…
+//     dialog: the usage in one unit and the owner's switch (saved); the bell's file.removed line.
 // 12. Five widths: the pictures, the viewer's buttons and the mod's remove dialog wholly on screen, no sideways scroll.
 // 13. The owner removes Sam's picture: a reason is required; REMOVE AND REPORT TO THE SITE'S ADMIN; no undo.
 // 14. A DM: "Picture from Sam. SHOW", then the picture.  15. /admin/files: instruction, numbers, LOOK, SHOW PICTURE,
@@ -576,13 +577,23 @@ async function seeded(base) {
   if (tilesText.n !== 3 || !tilesText.removed?.startsWith("Picture removed by a mod")) throw new Error(`the seeded message: ${JSON.stringify(tilesText)}`);
   log(`9. the seeded message: three squares, one reading "${tilesText.removed}"`);
 
-  // The room's files (owner): the FILES line and the switch.
-  const files = await page.$eval(".room-files", (e) => ({ line: e.querySelector(".room-files-line")?.textContent, choices: [...e.querySelectorAll(".room-files-choice")].map((c) => c.textContent) }));
-  if (!/^FILES [\d.]+ MB of 1 GB · yours [\d.]+ of 341 MB$/.test(files.line ?? "") || JSON.stringify(files.choices) !== JSON.stringify(["Members", "Owner and mods", "Nobody"])) throw new Error(`the room's files: ${JSON.stringify(files)}`);
+  // The room's files (owner). Walk card #39 (2026-12-17): not in the member panel any more (only the agents line is),
+  // but in the header's ⚙ menu, FILES…: a dialog with the usage in one unit and the switch.
+  if (await page.$(".memberpanel .room-files")) throw new Error("the owner's member panel still holds the room's files");
   const agentsLine = await page.$eval(".room-files-agents", (e) => e.textContent);
-  await page.click(".room-files-choice:nth-of-type(2) input");
-  await page.waitForFunction(() => document.querySelector(".room-files-choice:nth-of-type(2) input").checked && !document.querySelector(".room-files-who").disabled);
-  log(`10. member panel: "${agentsLine}", "${files.line}", the switch ${files.choices.join(" / ")}; Owner and mods saved`);
+  await page.click(".roomhead .roommenu-btn");
+  await page.waitForSelector(".roommenu-pop");
+  const filesItem = await page.waitForFunction(() => [...document.querySelectorAll(".roommenu-pop [role=menuitem]")].find((b) => b.textContent === "FILES…"), { timeout: T });
+  await filesItem.asElement().click();
+  await page.waitForSelector(".room-files-dialog .room-files-line");
+  const files = await page.$eval(".room-files-dialog", (e) => ({ line: e.querySelector(".room-files-line")?.textContent, choices: [...e.querySelectorAll(".room-files-choice")].map((c) => c.textContent) }));
+  if (!/^[\d.]+ MB of 1 GB used in this room\. Yours: [\d.]+ MB of 341 MB\.$/.test(files.line ?? "") || JSON.stringify(files.choices) !== JSON.stringify(["Members", "Owner and mods", "Nobody"])) throw new Error(`the room's files: ${JSON.stringify(files)}`);
+  await page.click(".room-files-dialog .room-files-choice:nth-of-type(2) input");
+  await page.waitForFunction(() => document.querySelector(".room-files-dialog .room-files-choice:nth-of-type(2) input").checked && !document.querySelector(".room-files-dialog .room-files-who").disabled);
+  await page.screenshot({ path: join(outDir, "files-settings-1280.png") });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".room-files-dialog"));
+  log(`10. member panel: "${agentsLine}" and no files settings; ⚙ > FILES…: "${files.line}", the switch ${files.choices.join(" / ")}; Owner and mods saved`);
 
   // The bell's file.removed line.
   await page.click(".nbell-btn");

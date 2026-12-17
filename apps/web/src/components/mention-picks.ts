@@ -17,7 +17,7 @@
 // What makes it stale: the request's `mentions` shape (packages/shared MentionRef) changes, the composer stops inserting
 // "@Name" for a pick or stops passing every text change through track(), or the textarea starts rewriting text itself
 // (autocorrect replacing a whole word inside a span ends that pick, which is the safe side).
-import type { MentionRef, RoomMember } from "@commons/shared";
+import { MAX_MENTIONS, type MentionRef, type RoomMember } from "@commons/shared";
 
 /** Where a pick inserted "@" + name in the composer's text (an offset into that text, kept current by track). */
 export interface Span { at: number; name: string }
@@ -152,4 +152,60 @@ export function mentionsToSend(text: string, picked: Picked[], members: Pick<Roo
   // whole post with "Not in this room". `members` is the room's current list (live through member.left).
   const here = (p: Picked) => members.some((o) => o.type === p.type && o.id === p.id);
   return picked.filter((p) => here(p) && p.spans.some((sp) => counts(p, sp))).map((p) => ({ type: p.type, id: p.id }));
+}
+
+// Beta card #32 (2026-12-17, the owner's own design: "just a checkbox comes up next to each name so you can just click
+// the checkbox and then send them all at once"): the @ list has a box beside each name; ticked names are kept (by type
+// and id) while the query is typed to filter the list, and one press adds them all, each a pick by id exactly like a
+// single pick (so agents are reached). There is no @all. The API refuses a post with more than MAX_MENTIONS
+// `mentions`, so ticking stops there and the list says so (MENTION_CAP_WORDS).
+
+/** Said in the @ list once the message holds as many mentions as a message may have. */
+export const MENTION_CAP_WORDS = `A message can mention ${MAX_MENTIONS} people and agents at most.`;
+
+/** A ticked member in the @ list: enough to insert it and send its id. */
+export type Ticked = Pick<RoomMember, "type" | "id" | "name">;
+
+const keyOf = (m: Pick<RoomMember, "type" | "id">) => `${m.type}:${m.id}`;
+
+/** Tick `m` if it isn't ticked, untick it if it is. Ticks keep the order they were ticked in. */
+export function toggleTick(ticks: readonly Ticked[], m: Ticked): Ticked[] {
+  return ticks.some((t) => keyOf(t) === keyOf(m)) ? ticks.filter((t) => keyOf(t) !== keyOf(m)) : [...ticks, { type: m.type, id: m.id, name: m.name }];
+}
+
+export const isTicked = (ticks: readonly Ticked[], m: Pick<RoomMember, "type" | "id">) => ticks.some((t) => keyOf(t) === keyOf(m));
+
+/** "type:id" of every member already mentioned by id in `text` (a pick still standing). Never added twice. */
+export function alreadyMentioned(text: string, picked: Picked[], members: Pick<RoomMember, "type" | "id" | "name">[]): Set<string> {
+  return new Set(mentionsToSend(text, picked, members).map(keyOf));
+}
+
+export const mentionKey = keyOf;
+
+/** How many more members can be ticked: the cap less those already mentioned and those ticked. Never below 0. */
+export function roomLeft(mentioned: number, ticked: number): number {
+  return Math.max(0, MAX_MENTIONS - mentioned - ticked);
+}
+
+/**
+ * Add several members at once in place of the "@partial" (and the rest of that word): "@Ana @Bo @Cy ", the caret after
+ * it, and every one remembered as a pick at its own offset (so each goes out as `mentions` on send, agents included).
+ * `add` in the order given; one already mentioned in `text`, or named twice, is skipped; past MAX_MENTIONS the rest
+ * are left out and counted in `cut`. With nothing left to add, the "@partial" is simply taken away.
+ */
+export function insertMany(
+  text: string, caret: number, query: { start: number }, add: readonly Ticked[], picked: Picked[],
+  members: Pick<RoomMember, "type" | "id" | "name">[],
+): { text: string; caret: number; picked: Picked[]; added: Ticked[]; cut: number } {
+  const there = alreadyMentioned(text, picked, members);
+  const fresh: Ticked[] = [];
+  for (const m of add) if (!there.has(keyOf(m)) && !fresh.some((f) => keyOf(f) === keyOf(m))) fresh.push(m);
+  const added = fresh.slice(0, Math.max(0, MAX_MENTIONS - there.size));
+  const words = added.map((m) => `@${m.name} `).join("");
+  const next = `${text.slice(0, query.start)}${words}${text.slice(caret).replace(/^\S*/, "")}`;
+  const end = query.start + words.length;
+  let out = track(picked, text, next, end);
+  let at = query.start;
+  for (const m of added) { out = remember(out, m, at); at += m.name.length + 2; }
+  return { text: next, caret: end, picked: out, added, cut: fresh.length - added.length };
 }

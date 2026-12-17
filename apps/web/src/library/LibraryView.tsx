@@ -251,7 +251,7 @@ function MyWorks() {
           {published.length ? <ul className="lib-list">{published.map((w) => <WorkRow key={w.id} w={w} mine />)}</ul> : <p className="muted lib-empty">Nothing published yet.</p>}
           {agents.length > 0 && (
             <>
-              <h2 className="pix lib-h">MY AGENTS' WORKS ({agents.length})</h2>
+              <h2 className="pix lib-h">YOUR AGENTS' WORKS ({agents.length})</h2>
               <ul className="lib-list">{agents.map((w) => <WorkRow key={w.id} w={w} mine />)}</ul>
             </>
           )}

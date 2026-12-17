@@ -19,22 +19,17 @@
 // (arena/ArenaPanel.tsx) and this chat, side by side from 1280 px while an arena plays, the turn strip on the STORY.
 // PHASE3-SPEC M1 (2026-12-05): + INVITE moved to InviteButton.tsx and says what a new link will be (7 days, 25 uses)
 // before MAKE LINK makes it; the ⚙ / ⋯ menus hold INVITES… (RoomInvites.tsx: the room's links with REVOKE).
+// The + ADD MY AGENT door (2026-12-17, beta testers K and Kevin): beside + INVITE, at every width, in a room and at a
+// table (RoomAgents.tsx AddAgentDoor, the member column's own popover); the column folds away below 1101 px.
 import type { Room, RoomMember } from "@commons/shared";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { DmTitle } from "./DmList";
-import { NotificationBell } from "./NotificationBell";
-import { RoomMenu } from "./RoomDelete";
-import { VisibilityTag } from "./RoomVisibility";
-import { useCompactTag } from "./compact-tag";
-import { RoomOptions } from "./LeaveRoom";
 import { DropOverlay, useAppFiles, useRoomDrop } from "./AttachTray";
-import { RoomTabs } from "./RoomTabs";
-import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 // SPACES-SPEC TT1 (2026-12-04): a table room's STORY is this same view; dice are passed (in RoomChat) only when the
 // room's kind is `table` (diceShown), and a table never shows the workspace's CHAT | BOARD | DOCS switch.
 import { diceShown } from "./tabletop-rules";
 import { RoomChat } from "./RoomChat";
-import { PopOutButton, PoppedOut, useFloatChat } from "./FloatingChat";
+import { RoomHead } from "./RoomHead"; // walk card #39: one header on every tab
+import { PoppedOut, useFloatChat } from "./FloatingChat";
 import { RoomAboutStrip, WelcomeNote } from "./RoomAbout"; // start here (2026-12-04)
 import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05)
 // HEX-ARENA-SPEC (2026-12-05): the arena on a table's page.
@@ -44,7 +39,6 @@ import { turnStrip } from "../arena/arena-model";
 import { useTable } from "../arena/use-table";
 import { rememberArena, remembersArena } from "../arena/table-memory"; // ticket d-20261205-164250
 import { useArenaWide } from "../arena/arena-wide"; // EXPAND (2026-12-09): the STORY column put away while an arena plays
-import { InviteButton } from "./InviteButton"; // PHASE3-SPEC M1 (2026-12-05): its own file
 
 export interface RoomViewProps {
   room: Room;
@@ -64,18 +58,17 @@ export interface RoomViewProps {
   onAbout?: (room: Room) => void;
   /** Every message rings (2026-12-05): my NOTIFY ME choice answered this Room (the page takes its `myNotify`). */
   onNotify?: (room: Room) => void;
+  /** The + ADD MY AGENT door (2026-12-17): re-read the room's members after my ADD went through. */
+  onStale?: () => void;
 }
 
-export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft, onAbout, onNotify }: RoomViewProps) {
+export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft, onAbout, onNotify, onStale }: RoomViewProps) {
   const files = useAppFiles();
   const addPictures = useRef<((list: ArrayLike<File>) => void) | undefined>();
   // Floating chat: while this room's chat is in the floating chat, the page shows a note in its place (no composer here,
   // so no drop either).
   const popped = useFloatChat()?.heldRoomId === room.id;
   const drop = useRoomDrop(files?.enabled() && !popped ? (list) => addPictures.current?.(list) : undefined);
-  const inVoice = members.filter((m) => m.inVoice).length;
-  const headRef = useRef<HTMLElement>(null);
-  const compactTag = useCompactTag(headRef, room.name, room.visibility);
   // The first-time tour (2026-12-05, tour/TourHost.tsx): this room's header and composer are drawn.
   useEffect(() => {
     tourStore.roomReady({ id: room.id, dm: !!room.dm });
@@ -89,38 +82,9 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
   return (
     <section className={`roomview${drop.over ? " is-dropping" : ""}`} aria-label={`#${room.name}`} {...drop.handlers}>
       {drop.over && <DropOverlay roomName={room.name} />}
-      <header className="roomhead with-tabs" ref={headRef}>
-        <MenuButton onClick={onOpenRooms} />
-        {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
-          // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
-          // never squeezes the name out of the header (PublicRooms.css); beside the name, the tag shrinks to an icon
-          // before the name would show fewer than 12 characters (compact-tag.ts, repair 2026-12-02).
-          // The first-time tour (2026-12-05): the room tour's first step, and where focus goes when it ends (tabIndex -1).
-          <span className="head-title" data-tour="room.title" data-tour-name={`#${room.name}, ${room.visibility === "public" ? "PUBLIC" : "PRIVATE"}`} tabIndex={-1}>
-            <span className="name pix" title={diceShown(room) ? room.name : `#${room.name}`}>{room.dm ? "@" : diceShown(room) ? "" : "#"}{room.name.toUpperCase()}</span>
-            <VisibilityTag room={room} compact={compactTag} />
-          </span>
-        )}
-        {/* PHASE3-SPEC B2b: CHAT | BOARD (hidden in a DM and in mock mode; on a phone it takes its own row). SPACES-SPEC
-            TT1: never at a table (a table's page is its STORY; boards and docs are the workspace's). */}
-        {!diceShown(room) && <RoomTabs room={room} current="chat" />}
-        {diceShown(room) && <span className="table-tag pix" aria-label="A TABLETOP table">STORY</span>}
-        <span className="head-spacer" />
-        {inVoice > 0 && (
-          <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
-        )}
-        {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} roomName={room.name} />}
-        {!room.dm && room.myRole === "owner" && onDeleted && (
-          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} onAbout={onAbout} meId={meId}
-            notify={room.myNotify ?? "all"} onNotify={onNotify} />
-        )}
-        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} onAbout={onAbout} meId={meId} onNotify={onNotify} />}
-        <PopOutButton roomId={room.id} />
-        <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
-          <span className="pix">{members.length}</span> ☺
-        </button>
-        <NotificationBell meId={meId} />
-      </header>
+      {/* Walk card #39 (2026-12-17): one header on every tab (RoomHead.tsx); BOARD, DOCS and POLLS draw the same. */}
+      <RoomHead room={room} members={members} meId={meId} current="chat" onOpenRooms={onOpenRooms} onOpenMembers={onOpenMembers}
+        actions={{ onDeleted, onVisibility, onLeft, onAbout, onNotify, onStale }} />
       {/* Start here (2026-12-04, RoomAbout.tsx): what the room is for, in full (it was one cut line in the header, hidden
           on a phone), and the welcome the first time a new member opens the room. */}
       {!room.dm && <RoomAboutStrip description={room.description} />}

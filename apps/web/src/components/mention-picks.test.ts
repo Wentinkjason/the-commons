@@ -8,10 +8,14 @@
 // of "Sam" was kept alive by "@Sam Lee" typed for the unpicked Sam Lee, and a pick survived deleting its text and
 // typing the name back by hand. A pick is now the exact span it inserted, followed through every edit.
 // How to tell it works: `npm test -w apps/web` passes.
+// Card #32 (2026-12-17): insertMany, the ticks and the MAX_MENTIONS cap of the @ list's boxes.
 // What makes it stale: mention-picks.ts changes shape, or the composer stops using it.
 import { describe, expect, it } from "vitest";
-import type { RoomMember } from "@commons/shared";
-import { insertMention, matchMembers, mentionQuery, mentionsToSend, remember, track, typedAgents, type Picked } from "./mention-picks";
+import { MAX_MENTIONS, type RoomMember } from "@commons/shared";
+import {
+  MENTION_CAP_WORDS, alreadyMentioned, insertMany, insertMention, isTicked, matchMembers, mentionQuery, mentionsToSend, remember, roomLeft,
+  toggleTick, track, typedAgents, type Picked,
+} from "./mention-picks";
 
 const member = (type: "user" | "agent", id: string, name: string): RoomMember =>
   ({ type, id, name, role: "member", isAgent: type === "agent" });
@@ -210,5 +214,78 @@ describe("run 3: two-word names and agents typed by hand", () => {
     expect(typedAgents(d.text, d.picked, room)).toEqual([]);
     expect(typedAgents("hey @Sam look", [], room)).toEqual([]); // a person: the server's typed rule reaches them
     expect(typedAgents("hey @Halvard look", [], room)).toEqual([]); // a longer name, not Hal
+  });
+});
+
+describe("card #32: ticking several names in the @ list and adding them at once", () => {
+  const ivo = member("agent", "a2", "Ivo Mar");
+  const big = [...room, ivo];
+  const add = (d: Draft, partial: string, names: RoomMember[]) => {
+    d.type(`@${partial}`);
+    const caret = d.text.length;
+    const r = insertMany(d.text, caret, mentionQuery(d.text, caret)!, names, d.picked, big);
+    d.text = r.text;
+    d.picked = r.picked;
+    return r;
+  };
+
+  it("three ticked, agents included, go in as three picks by id, in tick order, the caret after them", () => {
+    const d = new Draft().type("hi ");
+    const r = add(d, "h", [hal, sam, ivo]);
+    expect(d.text).toBe("hi @Hal @Sam @Ivo Mar ");
+    expect(r.caret).toBe(d.text.length);
+    expect(d.sends(big)).toEqual([{ type: "agent", id: "a1" }, { type: "user", id: "u1" }, { type: "agent", id: "a2" }]);
+    // The picks follow later edits like single picks: typing after keeps all three; cutting into "@Sam" drops Sam only.
+    d.type("look");
+    expect(d.sends(big)).toHaveLength(3);
+    d.cut(9, 10);
+    expect(d.sends(big)).toEqual([{ type: "agent", id: "a1" }, { type: "agent", id: "a2" }]);
+  });
+
+  it("replaces the rest of the half-typed word, and text after the caret stays", () => {
+    const text = "@saend of line";
+    const r = insertMany(text, 3, { start: 0 }, [sam, hal], [], big);
+    expect(r.text).toBe("@Sam @Hal  of line");
+    expect(r.caret).toBe(10);
+    expect(mentionsToSend(r.text, r.picked, big)).toEqual([{ type: "user", id: "u1" }, { type: "agent", id: "a1" }]);
+  });
+
+  it("a name already mentioned, or ticked twice, is added once", () => {
+    const d = new Draft().pick(hal);
+    expect(alreadyMentioned(d.text, d.picked, big)).toEqual(new Set(["agent:a1"]));
+    const r = add(d, "s", [hal, sam, sam]);
+    expect(r.added.map((m) => m.id)).toEqual(["u1"]);
+    expect(d.text).toBe("@Hal @Sam ");
+    expect(d.sends(big)).toEqual([{ type: "agent", id: "a1" }, { type: "user", id: "u1" }]);
+  });
+
+  it("nothing new to add: the @partial goes, nothing else changes", () => {
+    const d = new Draft().pick(hal);
+    const r = add(d, "ha", [hal]);
+    expect(r.added).toEqual([]);
+    expect(d.text).toBe("@Hal ");
+    expect(d.sends(big)).toEqual([{ type: "agent", id: "a1" }]);
+  });
+
+  it("the cap: never more than MAX_MENTIONS by id; the rest are counted as cut", () => {
+    const many = Array.from({ length: MAX_MENTIONS + 3 }, (_, i) => member("user", `m${i}`, `Mem${i}`));
+    const r = insertMany("@m", 2, { start: 0 }, many, [], many);
+    expect(r.added).toHaveLength(MAX_MENTIONS);
+    expect(r.cut).toBe(3);
+    expect(mentionsToSend(r.text, r.picked, many)).toHaveLength(MAX_MENTIONS);
+    expect(roomLeft(18, 2)).toBe(0);
+    expect(roomLeft(18, 5)).toBe(0);
+    expect(roomLeft(3, 2)).toBe(MAX_MENTIONS - 5);
+    expect(MENTION_CAP_WORDS).toBe(`A message can mention ${MAX_MENTIONS} people and agents at most.`);
+  });
+
+  it("toggleTick ticks, unticks and keeps the order", () => {
+    let t = toggleTick([], hal);
+    t = toggleTick(t, sam);
+    t = toggleTick(t, ivo);
+    t = toggleTick(t, sam);
+    expect(t.map((x) => x.id)).toEqual(["a1", "a2"]);
+    expect(isTicked(t, ivo)).toBe(true);
+    expect(isTicked(t, sam)).toBe(false);
   });
 });

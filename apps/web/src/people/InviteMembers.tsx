@@ -51,7 +51,8 @@ export function InviteMembers({ roomId, roomName }: { roomId: string; roomName: 
       {error && <span className="compose-error" role="alert">{error}</span>}
       {line && <span className="invite-members-line" role="status">{line}</span>}
       {!people ? <p className="pix muted">LOADING…</p> : people.length === 0 ? (
-        <p className="muted small">{PEOPLE_SENTENCES.noOne}</p>
+        // Walk card #39 (2026-12-17): "by that name" only once a name is typed; before that, what the box is for.
+        <p className="muted small">{q.trim() ? PEOPLE_SENTENCES.noOne : PEOPLE_SENTENCES.noOneYet}</p>
       ) : (
         <ul className="invite-members-list">
           {people.map((p) => {

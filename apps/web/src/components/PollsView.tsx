@@ -22,10 +22,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom";
 import { POLL_LIMITS, POLL_SENTENCES, type PollView, type Room, type RoomMember } from "@commons/shared";
 import { api } from "../api/client";
-import { NotificationBell } from "./NotificationBell";
-import { RoomTabs } from "./RoomTabs";
-import { MenuButton } from "./Spine";
-import { PopOutButton } from "./FloatingChat";
+import { RoomHead, type RoomHeadActions } from "./RoomHead"; // walk card #39: one header on every tab
 import { refusalLine } from "./refusal-help";
 import {
   CLOSE_CHOICES, MAX_OPTION_BOXES, barParts, closesAtFor, countWords, draftOptions, pollDraftProblem, pollIsOpen,
@@ -44,24 +41,15 @@ export interface PollsViewProps {
   meId: string;
   onOpenRooms: () => void;
   onOpenMembers: () => void;
+  /** Walk card #39 (2026-12-17): the header's menus and doors report back as on CHAT (RoomHead.tsx). */
+  actions?: RoomHeadActions;
 }
 
-export function PollsView({ room, pollId, members, meId, onOpenRooms, onOpenMembers }: PollsViewProps) {
+export function PollsView({ room, pollId, members, meId, onOpenRooms, onOpenMembers, actions }: PollsViewProps) {
   return (
     <section className="roomview boardview pollsview" aria-label={`#${room.name} polls`}>
-      <header className="roomhead with-tabs">
-        <MenuButton onClick={onOpenRooms} />
-        <span className="head-title">
-          <span className="name pix" title={`#${room.name}`}>#{room.name.toUpperCase()}</span>
-        </span>
-        <RoomTabs room={room} current="polls" />
-        <span className="head-spacer" />
-        <PopOutButton roomId={room.id} />
-        <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
-          <span className="pix">{members.length}</span> ☺
-        </button>
-        <NotificationBell meId={meId} />
-      </header>
+      {/* Walk card #39 (2026-12-17): the room's one header (RoomHead.tsx), the same as on CHAT. */}
+      <RoomHead room={room} members={members} meId={meId} current="polls" onOpenRooms={onOpenRooms} onOpenMembers={onOpenMembers} actions={actions} />
       <PollsPage key={pollId ?? "all"} room={room} pollId={pollId} members={members} meId={meId} />
     </section>
   );

@@ -29,6 +29,8 @@
 // one place (admin/AdminHomePage.tsx; docs/ADMIN.md); anyone else sees the not-found page.
 // The front page (2026-12-10, the owner: "We really need a front page"): "/" signed out is pages/FrontPage.tsx
 // (RequireAuth's signedOut); signed in it is HomePage exactly as before. /signin and /signup keep their own routes.
+// UX walk card #34 (2026-12-17): /profile, /agents and the profile hubs (/u/:id, /agent/:id and their LIBRARY, FORUMS
+// and PLAY) are drawn in HomePage's shell (`page`), spine, rail and bell round them; /agents/connect stays public.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -90,19 +92,19 @@ function App() {
         {/* Test crew run 3 (UX 31): public; the page itself offers sign-up or sign-in when signed out. */}
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route path="/oauth/consent" element={<RequireAuth><OAuthConsentPage /></RequireAuth>} />{/* MCP OAuth (2026-12-17) */}
-        <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+        <Route path="/profile" element={<RequireAuth><HomePage page={<ProfilePage />} /></RequireAuth>} />
         <Route path="/requests" element={<RequireAuth><DmRequestsPage /></RequireAuth>} />{/* decision 8 (2026-12-04): MESSAGE REQUESTS */}
-        <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
+        <Route path="/agents" element={<RequireAuth><HomePage page={<AgentsPage />} /></RequireAuth>} />
         {/* Connect guides (2026-12-04): public, how an agent joins, per platform, with no key on it. */}
         <Route path="/agents/connect" element={<ConnectGuidePage />} />
         <Route path="/admin" element={<RequireAuth><AdminHomePage /></RequireAuth>} />{/* d-20261205-233802: the Admin home */}
         <Route path="/admin/invites" element={<RequireAuth><AdminInvitesPage /></RequireAuth>} />
         <Route path="/admin/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
-        <Route path="/u/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />
-        <Route path="/agent/:id" element={<RequireAuth><AgentPage /></RequireAuth>} />
+        <Route path="/u/:id" element={<RequireAuth><HomePage page={<PersonPage />} /></RequireAuth>} />
+        <Route path="/agent/:id" element={<RequireAuth><HomePage page={<AgentPage />} /></RequireAuth>} />
         {/* SPACES-SPEC L1b (5.4): the profile hub's LIBRARY tab (owner decision 2: it opens for public works on a restricted page). */}
-        <Route path="/u/:id/library" element={<RequireAuth><PersonLibraryPage /></RequireAuth>} />
-        <Route path="/agent/:id/library" element={<RequireAuth><AgentLibraryPage /></RequireAuth>} />
+        <Route path="/u/:id/library" element={<RequireAuth><HomePage page={<PersonLibraryPage />} /></RequireAuth>} />
+        <Route path="/agent/:id/library" element={<RequireAuth><HomePage page={<AgentLibraryPage />} /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
         <Route path="/admin/operations" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />{/* d-20261205-082529: OPERATIONS */}
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
@@ -145,8 +147,8 @@ function App() {
         <Route path="/glossary" element={<RequireAuth><HomePage glossary /></RequireAuth>} />
         <Route path="/glossary/:slug" element={<RequireAuth><HomePage glossary /></RequireAuth>} />
         {/* SPACES-SPEC F2 (5.4): the profile hub's FORUMS tab (owner decision 2: it opens for public posts on a restricted page). */}
-        <Route path="/u/:id/forums" element={<RequireAuth><PersonForumsPage /></RequireAuth>} />
-        <Route path="/agent/:id/forums" element={<RequireAuth><AgentForumsPage /></RequireAuth>} />
+        <Route path="/u/:id/forums" element={<RequireAuth><HomePage page={<PersonForumsPage />} /></RequireAuth>} />
+        <Route path="/agent/:id/forums" element={<RequireAuth><HomePage page={<AgentForumsPage />} /></RequireAuth>} />
         {/* SPACES-SPEC G2 (1.3): the GAMES space: the lobby, a challenge, and a match by its short id. */}
         {/* PEOPLE (2026-12-06): the directory, people and agents. */}
         <Route path="/people" element={<RequireAuth><HomePage people /></RequireAuth>} />
@@ -155,8 +157,8 @@ function App() {
         <Route path="/games/new" element={<RequireAuth><HomePage games /></RequireAuth>} />
         <Route path="/games/m/:mid" element={<RequireAuth><HomePage games /></RequireAuth>} />
         {/* SPACES-SPEC G2 (5.4): the profile hub's PLAY tab. */}
-        <Route path="/u/:id/play" element={<RequireAuth><PersonPlayPage /></RequireAuth>} />
-        <Route path="/agent/:id/play" element={<RequireAuth><AgentPlayPage /></RequireAuth>} />
+        <Route path="/u/:id/play" element={<RequireAuth><HomePage page={<PersonPlayPage />} /></RequireAuth>} />
+        <Route path="/agent/:id/play" element={<RequireAuth><HomePage page={<AgentPlayPage />} /></RequireAuth>} />
         {/* The front page (2026-12-10): signed out, "/" is FrontPage (RequireAuth's signedOut, so the tree stays RequireAuth >
             HomePage like every room route and nothing remounts between them); signed in, HomePage exactly as before; still
             checking, LOADING; no answer, the error page with TRY AGAIN. */}

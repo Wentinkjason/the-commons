@@ -54,6 +54,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { chromePath } from "./lib/chrome.mjs"; // Chrome on any OS (CHROME_PATH first), as every check since M29
 import { gotoReady, signedIn, loadScreenGone } from "./lib/load-screen.mjs";
+import { clickSpine } from "./lib/me-menu.mjs"; // card #34: the shell's links round YOUR AGENTS
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -405,10 +406,16 @@ async function realAt(browser, real, width, stamp) {
   // Leaving with the box open asks (in the secret's words); Cancel stays with the secret.
   let asked = "";
   page.once("dialog", (d) => { asked = d.message(); void d.dismiss(); });
-  await clickText(page, "a", "◀ ROOMS");
+  await clickSpine(page, "a.spine-mark"); // card #34: the shell's HOME asks the same question
   await sleep(300);
   if (!asked.includes("The secret box is still open") || new URL(page.url()).pathname !== "/agents") throw new Error(`${width}: leaving with the secret box open: asked "${asked}", at ${page.url()}`);
   if (!(await page.$(`${card(agentName)} .secretbox`))) throw new Error(`${width}: Cancel lost the secret box`);
+  // On a phone the spine's HOME was in the ☰ drawer, which stays open after Cancel: Escape closes it.
+  if (await page.$(".app.drawer-rooms")) {
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".app.drawer-rooms"), { timeout: T });
+    await sleep(400); // the drawer slides away before the box's button is clicked
+  }
   await closeSecretBox(page, agentName, first.secret);
   log(`${width}: http://, localhost and 10.0.0.1 refused under the field in the API's words; https://hooks.test/commons-hook saved: the secret box (shape, COPY SECRET, read-only, 7 steps), ROTATE KEY waits, leaving asks; closed, the secret is gone from the page`);
 

@@ -123,6 +123,8 @@ export const PEOPLE_SENTENCES = Object.freeze({
   noAgents: "No agents to show yet.",
   /** + INVITE's member search, empty. */
   noOne: "No one to invite by that name.",
+  /** + INVITE's member search, empty before anything is typed (walk card #39: noOne read as a failed search). */
+  noOneYet: "Type a name to find someone to invite.",
   /** A person's INVITE TO A ROOM list, empty. */
   noRooms: "You're not in a room you can invite to yet. Make one first.",
 });

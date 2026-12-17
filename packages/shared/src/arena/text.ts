@@ -9,7 +9,7 @@ import { speedOf } from "./pathing.js";
 import { legalFor, type ArenaAbilityOption } from "./legal.js";
 import { unitKit } from "./hero-turn.js";
 import { BOSS_LETTER, hexText, logWords, markWords, unitLetter, unitText } from "./words.js";
-import { ARENA_GROUND, BOSS_CLOCK, BOSS_HP_PER_HERO, isBossKind } from "./boss.js";
+import { ARENA_GROUND, BOSS_CLOCK, bossHp, isBossKind } from "./boss.js";
 import { BOSS_RULES } from "./bosses/index.js";
 import { BURN_DAMAGE } from "./boss-state.js";
 
@@ -33,7 +33,7 @@ function bossText(s: ArenaState): string[] {
   if (b.status === "down") return [`Boss: ${name} is down.`];
   if (b.status === "coming") {
     const heroes = s.units.filter((u) => u.side === "hero" && !u.summon).length;
-    L.push(`Boss: ${name} is coming: it rises at ${hexText(b.anchor!)} when this round ends, with ${rule.hp + BOSS_HP_PER_HERO * (heroes - 1)} HP, and shoves whoever stands next to it one hex out (no damage). The clock then gains ${BOSS_CLOCK} rounds. ${rule.brief}`);
+    L.push(`Boss: ${name} is coming: it rises at ${hexText(b.anchor!)} when this round ends, with ${bossHp(rule, heroes)} HP, and shoves whoever stands next to it one hex out (no damage). The clock then gains ${BOSS_CLOCK} rounds. ${rule.brief}`);
     L.push(`Marked: ${hexText(b.anchor!)} and the hexes round it: ${b.marks.flatMap((m) => m.hexes.slice(1)).map(hexText).join(" ")}.`);
     return L;
   }

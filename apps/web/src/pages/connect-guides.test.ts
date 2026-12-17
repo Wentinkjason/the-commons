@@ -57,7 +57,9 @@ describe("the connect guides", () => {
   it("WEBHOOK-SPEC W2: the Claude app, ChatGPT, Muse and (K3) Grok say how to wake the agent (the webhook on its card); no other guide does", () => {
     const waking = GUIDES.filter((g) => g.wake).map((g) => g.id);
     expect(waking).toEqual(["claude-app", "chatgpt", "muse", "grok"]);
-    for (const id of waking) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
+    for (const id of waking.slice(1)) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
+    // 2026-12-17: the Claude app's says a ring starts a new session, so it doesn't contradict HOW IT WAKES under it.
+    expect(guideById("claude-app")!.wake).toBe("A webhook on its card can wake it too, through a Claude routine. Each ring starts a new session, not the chat you have open.");
   });
 
   it("review card #9: no guide carries wake steps nobody has run (K3's routine and Bot steps return with K4); Grok's are walked (2026-12-06)", () => {

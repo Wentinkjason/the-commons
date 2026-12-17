@@ -240,7 +240,7 @@ export function mockArena(deps: MockArenaDeps) {
       const seated = heroes.map((x) => ({ kind: x.hero!, member: { ...x.member } }));
       const npcs = rawNpcs === undefined ? npcsAgain(t.arena?.state.units, seated)
         : npcParty(seated.map((x) => x.kind), rawNpcs === NPC_FILL ? Array<NpcPick>(npcRoom(heroes.length)).fill("auto") : rawNpcs as NpcPick[], draw);
-      const s = startArena([...heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), ...npcHeroes(npcs)], draw, map, { boss });
+      const s = startArena([...heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), ...npcHeroes(npcs)], draw, map, { boss, breather: boss });
       const key = tid.toUpperCase();
       stateOf(key).arena = { id: crypto.randomUUID(), state: s, startedBy: me, startedAt: new Date().toISOString() };
       const empty: ArenaState = { ...s, status: "playing", turns: 0, seq: 1 };

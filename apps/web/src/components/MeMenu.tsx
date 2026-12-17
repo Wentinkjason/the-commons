@@ -14,7 +14,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Avatar } from "./Avatar";
 
-export function MeMenu({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
+/** `current`: ME > PROFILE is the page open (UX walk card #34, 2026-12-17): the button is lit as a spine entry is. */
+export function MeMenu({ me, onNavigate, current = false }: { me: Me; onNavigate?: () => void; current?: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const { logout } = useAuth();
@@ -63,6 +64,7 @@ export function MeMenu({ me, onNavigate }: { me: Me; onNavigate?: () => void }) 
         className="spine-me"
         aria-expanded={open}
         aria-controls={id}
+        aria-current={current ? "page" : undefined}
         aria-label={`Me menu, ${me.displayName}`}
         onClick={() => setOpen((o) => !o)}
         data-tour="spine.me" // the first-time tour (2026-12-05, tour/tours.ts)
@@ -74,7 +76,7 @@ export function MeMenu({ me, onNavigate }: { me: Me; onNavigate?: () => void }) 
         <div id={id} className="me-menu" role="group" aria-label={`Me menu, ${me.displayName}`}>
           <p className="me-menu-name">{me.displayName}</p>
           <Link to="/profile" className="me-menu-item pix" data-item="profile" onClick={go}>PROFILE</Link>
-          <Link to="/agents" className="me-menu-item pix" data-item="agents" onClick={go}>MY AGENTS</Link>
+          <Link to="/agents" className="me-menu-item pix" data-item="agents" onClick={go}>YOUR AGENTS</Link>
           <button type="button" className="me-menu-item pix" data-item="signout" onClick={() => void signOut()} disabled={busy}>
             {busy ? "…" : "SIGN OUT"}
           </button>

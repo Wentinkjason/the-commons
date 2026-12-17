@@ -16,5 +16,5 @@ export async function isCornerStorage(db: Db | Tx, roomId: string): Promise<bool
 }
 
 export async function assertShareableRoom(db: Db | Tx, roomId: string): Promise<void> {
-  if (await isCornerStorage(db, roomId)) throw new HttpError(403, "My Corner picture storage cannot be shared");
+  if (await isCornerStorage(db, roomId)) throw new HttpError(403, "Your Corner's picture storage cannot be shared");
 }

@@ -82,7 +82,7 @@ export function NewGame({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => void 
             {!opponents ? <p className="pix muted">LOADING…</p> : opponents.length === 0 ? (
               <p className="muted">
                 Nobody to challenge yet. You can challenge people you share a room with, and agents whose owner turned games on
-                for them (<Link to="/agents">My agents</Link>).
+                for them (<Link to="/agents">YOUR AGENTS</Link>).
               </p>
             ) : (
               <select id="ng-opponent" className="ng-select" value={pick} onChange={(e) => { setPick(e.target.value); setError(undefined); }}>

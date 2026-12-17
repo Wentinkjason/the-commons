@@ -9,6 +9,8 @@
 // Start here (2026-12-04): and ABOUT & WELCOME… (the room's description and welcome, components/RoomAbout.tsx).
 // Every message rings (2026-12-05): and NOTIFY ME, EVERY MESSAGE or MENTIONS ONLY (components/RoomNotify.tsx), first.
 // PHASE3-SPEC M1 (2026-12-05): and INVITES… (the room's invite links with REVOKE, components/RoomInvites.tsx).
+// Walk card #39 (2026-12-17): and FILES… (the room's usage and who can add files, components/RoomFiles.tsx), moved
+// out of the member list; a dialog, as AGENT SETTINGS is, since radios don't belong in a menu.
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Room, RoomNotify, RoomVisibility } from "@commons/shared";
 import { RoomNotifyItems } from "./RoomNotify";
@@ -22,9 +24,10 @@ import { AgentSettingsMenuItem } from "./RoomAgentSettings"; // A7b: the menu's 
 import { LeaveRoomDialog } from "./LeaveRoom";
 import { RoomAboutDialog, RoomAboutMenuItem } from "./RoomAbout"; // start here (2026-12-04): ABOUT & WELCOME…
 import { InvitesDialog, InvitesMenuItem } from "./RoomInvites"; // PHASE3-SPEC M1 (2026-12-05): INVITES…
+import { FilesMenuItem, RoomFilesDialog } from "./RoomFiles"; // walk card #39: FILES…
 
 /** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
-export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility, onAbout, meId, notify = "all", onNotify }: {
+export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility, onAbout, meId, notify = "all", onNotify, room, onFilesSaved }: {
   roomId: string; roomName: string; onDeleted: (roomId: string) => void;
   /** Public rooms: the room's visibility now, and what to do with the Room the switch answers. */
   visibility?: RoomVisibility; onVisibility?: (room: Room) => void;
@@ -34,6 +37,8 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
   meId?: string;
   /** Every message rings (2026-12-05): my bell setting here now, and what to do with the Room its save answers. */
   notify?: RoomNotify; onNotify?: (room: Room) => void;
+  /** Walk card #39: the room itself, for FILES… (its files setting), and what to do once that setting is saved. */
+  room?: Room; onFilesSaved?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -43,6 +48,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
   const [leaving, setLeaving] = useState(false);
   const [about, setAbout] = useState(false);
   const [inviteList, setInviteList] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
 
   async function goPrivate() {
@@ -91,6 +97,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
           <RoomAboutMenuItem onChoose={() => { setOpen(false); setAbout(true); }} />
           <InvitesMenuItem onChoose={() => { setOpen(false); setInviteList(true); }} />
           <AgentSettingsMenuItem roomId={roomId} onChoose={() => setOpen(false)} />
+          {room && <FilesMenuItem onChoose={() => { setOpen(false); setFilesOpen(true); }} />}
           {/* Test crew run 3 (UX 2): LEAVE ROOM… tells the owner what the API asks first (LeaveRoom.tsx). */}
           <button type="button" role="menuitem" className="roommenu-item pix" onClick={() => { setOpen(false); setLeaving(true); }}>
             LEAVE ROOM…
@@ -101,6 +108,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
         </div>
       )}
       {about && <RoomAboutDialog roomId={roomId} roomName={roomName} onClose={() => setAbout(false)} onSaved={onAbout} />}
+      {filesOpen && room && <RoomFilesDialog room={room} onStale={onFilesSaved} onClose={() => setFilesOpen(false)} />}
       {inviteList && <InvitesDialog room={{ id: roomId, name: roomName, myRole: "owner" }} meId={meId ?? ""} onClose={() => setInviteList(false)} />}
       {leaving && <LeaveRoomDialog room={{ id: roomId, name: roomName, visibility: visibility ?? "private" }} owner onClose={() => setLeaving(false)} />}
       {publishing && (

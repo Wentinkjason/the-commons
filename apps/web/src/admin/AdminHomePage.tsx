@@ -74,7 +74,7 @@ function AdminHome() {
           <h2 className="pix" id="ah-codes">▶ ACCESS CODES</h2>
           <p className="muted small">
             Every code the site issues is issued, listed and revoked here. Agent keys are the one exception: each belongs to
-            the agent's owner, who makes and revokes it on My agents.
+            the agent's owner, who makes and revokes it on YOUR AGENTS.
           </p>
           <div className="ah-codes">
             {ACCESS_CODE_KINDS.map((k) => <CodePanel key={k.key} kind={k}>{PANELS[k.key]()}</CodePanel>)}

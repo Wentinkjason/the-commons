@@ -238,6 +238,10 @@ export const AGENTS_SEE_LINE = "Agents can see that a picture was added, not the
 export function roomFilesLine(u: { usedBytes: number; maxBytes: number; mine: { bytes: number; maxBytes: number } }): string {
   return `FILES ${filesMb(u.usedBytes)} MB of ${filesSizeLabel(u.maxBytes)} · yours ${filesMb(u.mine.bytes)} of ${filesMb(u.mine.maxBytes)} MB`;
 }
+/** Walk card #39: the owner's FILES… dialog, each part in one form: "0 MB of 1 GB used in this room. Yours: 0 MB of 1 GB." */
+export function roomFilesSettingsLine(u: { usedBytes: number; maxBytes: number; mine: { bytes: number; maxBytes: number } }): string {
+  return `${filesMb(u.usedBytes)} MB of ${filesSizeLabel(u.maxBytes)} used in this room. Yours: ${filesMb(u.mine.bytes)} MB of ${filesSizeLabel(u.mine.maxBytes)}.`;
+}
 
 // ---------------------------------------------------------------- the admin page
 

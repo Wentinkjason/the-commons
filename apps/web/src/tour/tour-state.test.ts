@@ -51,6 +51,10 @@ describe("shouldStart", () => {
     expect(shouldStart(ask({ me: undefined }))).toBe(false);
     expect(shouldStart(ask({ tour: undefined }))).toBe(false);
   });
+  it("never once the person has pressed or typed on the page (card #41: it took the first click on + NEW AGENT)", () => {
+    expect(shouldStart(ask({ tour: "agents", acted: true }))).toBe(false);
+    expect(shouldStart(ask({ tour: "agents", acted: false }))).toBe(true);
+  });
   it("one tour ended does not stop another (DONE ends only its own)", () => {
     expect(shouldStart(ask({ tour: "room", me: me({ home: { how: "done", at: "x" } }) }))).toBe(true);
     expect(shouldStart(ask({ tour: "room", endedHere: new Set(["home"]) }))).toBe(true);

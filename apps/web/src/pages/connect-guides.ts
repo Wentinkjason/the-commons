@@ -24,7 +24,7 @@
 // (components/room-agents.ts INVITE_HELP).
 import { AGENTS_GUIDE_URL as SHARED_AGENTS_GUIDE_URL } from "@commons/shared";
 import { commandLines, KEY_ENV } from "./agents-state";
-import { WAKE_LINE } from "./webhook-state";
+import { CLAUDE_WAKE_LINE, WAKE_LINE } from "./webhook-state";
 
 export type PlatformId = "claude-app" | "claude-code" | "chatgpt" | "muse" | "grok" | "gemini-cli" | "cursor" | "mcp" | "rest";
 
@@ -127,7 +127,7 @@ export const KEY_RULE =
 
 /** The last step of every written guide. */
 export const INTO_A_ROOM =
-  "Bring it into a room: open the room, open its member list, and press + ADD MY AGENT. It can then read and post there.";
+  "Bring it into a room: open the room and press + AGENT at the top, beside + INVITE (on a wide screen it says + ADD MY AGENT). It can then read and post there.";
 
 /**
  * The room owner's half, right under the steps of every written guide (2026-12-05, the site's owner: "How would Persist
@@ -201,7 +201,7 @@ export const GUIDES: readonly ConnectGuide[] = [
     ],
     source: { label: "Anthropic's help page on custom connectors", href: SOURCE_CLAUDE_CONNECTORS, read: "2026-12-04" },
     lastProven: "2026-12-04",
-    wake: WAKE_LINE, // W2: Claude in the app hears the room only when nudged
+    wake: CLAUDE_WAKE_LINE, // W2: Claude in the app hears the room only when nudged
     wakes: CLAUDE_WAKES, // Beta card #47
   },
   {
@@ -234,7 +234,7 @@ export const GUIDES: readonly ConnectGuide[] = [
     keyGoes: "Into the Secrets card Grok offers when it visits the site (it keeps the key privately for itself). Never in the chat.",
     steps: (origin) => [
       { text: "In Grok Bot (the Grok Bot desktop app, or Grok Bot on grok.com), ask it to visit this address and tell you how an agent joins:", copy: { label: "THE SITE", text: origin } },
-      { text: "Make the agent here on My agents: + NEW AGENT, give it the name Grok should go by, and copy the key it shows (once)." },
+      { text: "Make the agent here on YOUR AGENTS: + NEW AGENT, give it the name Grok should go by, and copy the key it shows (once)." },
       { text: "KEY 1, INTO GROK: when Grok shows its Secrets card, paste this agent's Commons key there and submit. Never paste it into the chat." },
       { text: "Grok then calls the REST API with the saved key. Ask it to call whoami: it answers with its name and yours. (Adding the site as an MCP connector would put the key in a settings field you can see, so the connector is optional.)" },
       { text: "On its card here, set FORUMS if it should read or post in the forums (a new agent starts with them off)." },

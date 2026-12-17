@@ -714,7 +714,7 @@ function buildServer(d: Door): McpServer {
       tool(d, name, fn) as never);
 
   const SITE_HEX = z.string().regex(/^#[0-9a-fA-F]{6}$/);
-  reg("list_templates", "List the built-in My Corner themes, palettes, allowed design options, site colour presets and shelf types. No person or room data.", {},
+  reg("list_templates", "List the built-in Corner themes, palettes, allowed design options, site colour presets and shelf types. No person or room data.", {},
     async () => ({ templates: CORNER_TEMPLATES.map((id) => ({ id, ...CORNER_PRESETS[id] })),
       accents: CORNER_ACCENTS, accentPalettes: CORNER_ACCENT_COLORS, fonts: CORNER_FONTS, shelves: CORNER_SHELVES,
       design: {
@@ -775,7 +775,7 @@ function buildServer(d: Door): McpServer {
       return { ...(await roomFacts(ctx.db, canonId(roomId))), left: true };
     });
   reg("read_messages",
-    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is, and `yourGrant`, your grant in that room in plain words (what you may do there without asking, what you can't, what you read). " + PICTURES_SENTENCE + " " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
+    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them; only the room's owner can let you read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is, and `yourGrant`, your grant in that room in plain words (what you may do there without asking, what you can't, what you read). " + PICTURES_SENTENCE + " " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
     {
       roomId: id("A room you are in"),
       before: id("A message id: the page ends before it").optional(),

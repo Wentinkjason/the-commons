@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { SiteInviteView } from "@commons/shared";
 import {
   authSwitchHref, expiryLabel, inviteLink, inviteStateLabel, loadSignupMode, reportContext, reportTextProblem, safeNext, showInviteField, signupCode,
+  signupDoor, SIGNUP_INVITED_LINE,
 } from "./beta-state";
 
 const view = (over: Partial<SiteInviteView>): SiteInviteView => ({
@@ -49,6 +50,14 @@ describe("beta gate page rules", () => {
 // failed (no field, no code sent: "That invite code isn't valid" for a good link, nowhere to fix it) and on the
 // Sign in / Make an account round trip (the link carried ?next= only).
 describe("the sign-up page keeps the link's code", () => {
+  it("walk card #37: a link with a code is welcomed in invite mode; no code is told invite-only; other modes say neither", () => {
+    expect(signupDoor("invite", "AAAAA-AAAAA-AAAAA-AAAAA")).toBe("invited");
+    expect(signupDoor("invite", null)).toBe("invite-only");
+    expect(signupDoor("invite", "  ")).toBe("invite-only");
+    for (const s of ["open", "loading", "unknown"] as const) expect(signupDoor(s, "AAAAA")).toBeUndefined();
+    expect(SIGNUP_INVITED_LINE).toBe("You've been invited. Welcome to The Commons!");
+  });
+
   it("the code field shows in invite mode, and while the mode is loading or unknown when there is a code (unknown: always)", () => {
     expect(showInviteField("invite", "")).toBe(true);
     expect(showInviteField("open", "AAAAA")).toBe(false);

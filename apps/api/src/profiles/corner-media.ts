@@ -82,7 +82,7 @@ export async function pictureStorageRoom(ctx: Ctx, actor: Actor, meta: RequestMe
       .where(eq(profileCornerMediaRooms.userId, actor.id)).limit(1);
     if (registeredRoom) {
       const existing = await stagingRoom(tx, actor.id);
-      if (!existing) throw new HttpError(409, "Restore your private My Corner picture storage room before adding pictures");
+      if (!existing) throw new HttpError(409, "Restore your Corner's private picture storage room before adding pictures");
       return existing;
     }
     const [room] = await tx.insert(rooms).values({

@@ -313,6 +313,7 @@ async function run(base) {
   if (legend !== "Where does Porch Bot live?") throw new Error(`the key box asks: ${legend}`);
   for (const [w, h] of [[1440, 900], [390, 844]]) {
     await A.page.setViewport({ width: w, height: h });
+    await sleep(300); // the shell lays the page out again at the new width: a click in the same instant misses (2026-12-17)
     const lines = await walkPlatforms(A.page, ".keybox", base, `key box ${w}`, async (name) => {
       if (name !== "Claude app (claude.ai, Claude Desktop)") return;
       // The picture is committed: the key box shows words in place of the (throwaway) key while it is taken.
@@ -343,6 +344,7 @@ async function run(base) {
   const expanded = await A.page.$eval(`${card} .agent-connect button`, (b) => b.getAttribute("aria-expanded"));
   if (expanded !== "true") throw new Error(`HOW TO CONNECT aria-expanded=${expanded}`);
   await A.page.setViewport({ width: 390, height: 844 });
+  await sleep(300); // as above: the new width settles first
   await clickText(A.page, `${card} .guide-chip span`, "Claude Code");
   await A.page.waitForSelector(`${card} .guide .shell-pick`);
   const cardLines = await A.page.$$eval(`${card} .guide .cmd-text`, (els) => els.map((e) => e.textContent));
@@ -378,8 +380,8 @@ async function run(base) {
   await A.page.waitForFunction(() => document.querySelector("h1")?.textContent === "▶ HOW AN AGENT JOINS", { timeout: T });
   await A.page.waitForFunction(() => document.querySelectorAll("nav a").length === 2, { timeout: T }); // after the session check
   const navIn = await A.page.$$eval("nav a", (els) => els.map((e) => e.textContent));
-  if (navIn.join("|") !== "◀ ROOMS|MY AGENTS") throw new Error(`signed in, the public page offers ${navIn}`);
-  report.push("signed in: /signin goes home with the load screen on the way; /agents/connect offers ◀ ROOMS and MY AGENTS");
+  if (navIn.join("|") !== "◀ ROOMS|YOUR AGENTS") throw new Error(`signed in, the public page offers ${navIn}`);
+  report.push("signed in: /signin goes home with the load screen on the way; /agents/connect offers ◀ ROOMS and YOUR AGENTS");
   log(report[report.length - 1]);
 
   // A signed-out visit's GET /auth/me is a 401 by design; nothing else may have gone wrong.

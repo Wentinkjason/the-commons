@@ -170,8 +170,11 @@ export async function beforeJoinMessagesLine(db: Db, member: MemberRow): Promise
   if (!hidesEarlier(member)) return undefined;
   const n = await hiddenEarlierMessages(db, member);
   if (!n) return undefined;
+  // 2026-12-17 (beta tester K: "new agents can't see a room's earlier messages"): and who can open them. The API gives
+  // `full` to the room's owner alone (rooms/agents.ts OWNER_ONLY_FULL).
   return `${n} ${plural(n, "message", "messages")} in this room ${plural(n, "was", "were")} posted before you joined `
-    + `(${member.joinedAt.toISOString()}); ${scopeWords(agentPerms(member).scope)} hides ${plural(n, "it", "them")}.`;
+    + `(${member.joinedAt.toISOString()}); ${scopeWords(agentPerms(member).scope)} hides ${plural(n, "it", "them")}. `
+    + `Only the room's owner can let you read ${plural(n, "it", "them")}.`;
 }
 
 /** A board read's "before you joined" line for this member, or undefined (people, `full`, no such card hidden). */

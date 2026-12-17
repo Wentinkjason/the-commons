@@ -36,6 +36,8 @@
 /* The me menu. */
 .spine-foot { position: relative; flex: none; border-top: 2px solid var(--line); }
 .spine-me[aria-expanded="true"] { color: var(--cream); background: var(--panel); }
+/* UX walk card #34 (2026-12-17): ME is lit on /profile, as a spine entry is on its page. */
+.spine-me[aria-current="page"] { color: var(--cream); background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
 .me-menu { position: absolute; left: calc(100% + 4px); bottom: 4px; z-index: 35; width: 200px; max-width: calc(100vw - 72px);
   display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--navy2); border: 2px solid var(--line); box-shadow: 4px 4px 0 var(--navy); }
 .me-menu-name { margin: 0 0 4px; padding: 0 4px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

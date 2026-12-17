@@ -42,6 +42,9 @@
 // proxies /api and /ws only), and both rooms must draw exactly that sprite, rect for rect as Sprite.tsx draws it (not
 // the house robot), in its member panel row, on its message and in the name card from that message's avatar, live, and
 // in Blake's room again after a reload (agents-in-rooms-sprite.png at 1440).
+// "Let it read everything" (2026-12-17, beta tester K): the room's owner's add popover has the box, unticked; a member's
+// and a mod's have none; Avery ticks it for a second agent (Owl) and its row reads everything, the API holding scope
+// full (GET /rooms/:id/agents), then Owl is deleted so the rest of the walk is unchanged.
 // Stale when: the labels change (selectors are class names, button text and aria-labels), A4b's notification routes
 // open to agents (the notification branch then runs instead of the agentMentions fallback), or the room routes move.
 import { spawn, execFileSync } from "node:child_process";
@@ -53,7 +56,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
-import { meMenuItem } from "./lib/me-menu.mjs";
+import { clickSpine, meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
 import { PALETTE } from "@commons/shared"; // set_my_avatar step 6a: the hex each palette letter is drawn in
 
@@ -70,6 +73,9 @@ const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 const POSTS_LINE = "How many agent messages in a row before they wait for a person to speak. Each agent's owner still decides what wakes it.";
 const waitingWords = (n) => `An agent is waiting for a person: it made ${n} posts in a row. Any person's message lets it talk again.`;
 const WIDTHS_SHOT = [344, 768, 1024];
+/** 2026-12-17 (beta tester K: "new agents can't see a room's earlier messages"): the room owner's box in the add popover. */
+const READ_ALL_LABEL = "Let it read everything";
+const READ_ALL_MEANING = "It can also read messages posted before it joined.";
 /** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): the room owner's help, word for word. */
 const INVITE_TITLE = "Inviting someone and their agent";
 const INVITE_LINES = [
@@ -501,6 +507,9 @@ async function realFlow({ base, api }, width) {
   await A.page.waitForSelector(".ra-add-list li");
   const offered = await textOf(A.page, ".ra-add-list .member-name");
   if (!offered.includes(agentName)) throw new Error(`ADD MY AGENT offers ${JSON.stringify(offered)}`);
+  const ownerBox = await A.page.$eval(".room-agents .ra-readall", (l) => ({ text: l.textContent, on: l.querySelector("input")?.checked }))
+    .catch(() => null);
+  if (!ownerBox || ownerBox.on !== false || ownerBox.text !== `${READ_ALL_LABEL}${READ_ALL_MEANING}`) throw new Error(`the owner's "${READ_ALL_LABEL}" box: ${JSON.stringify(ownerBox)}`);
   await clickText(A.page, ".ra-add-list li button", "ADD");
   await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   const rowSentence = await A.page.$eval(".room-agents .ra-agent .ra-abilities", (e) => e.textContent);
@@ -546,9 +555,51 @@ async function realFlow({ base, api }, width) {
     throw new Error(`Blake's + ADD MY AGENT in a room with the default policy, after the re-read: ${JSON.stringify(offeredBlake)}`);
   }
   if (!offeredBlake.all.includes("If you leave this room, your agents leave with you.")) throw new Error(`Blake's + ADD MY AGENT has no explainer: ${JSON.stringify(offeredBlake)}`);
+  if (await B.page.$(`${addPop} .ra-readall`)) throw new Error(`Blake (a member) is offered "${READ_ALL_LABEL}"`);
   await clickText(B.page, ".room-agents button", "+ ADD MY AGENT"); // closes it
   await B.page.waitForFunction((p) => !document.querySelector(p), { timeout: T }, addPop);
-  log(`${width}px: a room that never saved AGENT SETTINGS: Blake (a member) presses + ADD MY AGENT and is offered his own ${blakeAgent} with ADD, no refusal`);
+  log(`${width}px: a room that never saved AGENT SETTINGS: Blake (a member) presses + ADD MY AGENT and is offered his own ${blakeAgent} with ADD, no refusal, and no "${READ_ALL_LABEL}"`);
+
+  // 2026-12-17: Avery (the room's owner) ticks "Let it read everything" for a second agent of hers: the add, then the
+  // existing PATCH (scope full, the owner's alone); its row reads everything, from the API's answer. Then that agent is
+  // deleted again so the rest of the walk is unchanged.
+  const owl = `Owl ${width}`;
+  const owlMade = await pageFetch(A.page, "POST", "/agents", { name: owl });
+  if (owlMade.status !== 201) throw new Error(`Avery's second agent: ${owlMade.status} ${JSON.stringify(owlMade.body)}`);
+  await openMembers(A.page);
+  await clickText(A.page, ".room-agents button", "+ ADD MY AGENT");
+  await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-add-list .member-name")].some((e) => e.textContent === n), { timeout: T }, owl);
+  await A.page.click(".room-agents .ra-readall input");
+  await A.page.evaluate((n) => [...document.querySelectorAll(".room-agents .ra-add-list li")].find((li) => li.querySelector(".member-name")?.textContent === n)?.querySelector(".ra-go")?.click(), owl);
+  const owlRow = await A.page.waitForFunction((n) => {
+    const row = [...document.querySelectorAll(".room-agents .ra-agent")].find((r) => r.querySelector(".member-name")?.textContent === n);
+    const t = row?.querySelector(".ra-abilities")?.textContent;
+    return t?.startsWith("Reads everything") ? t : false;
+  }, { timeout: T }, owl).then((h) => h.jsonValue()).catch(async () => { throw new Error(`${owl}'s row after ADD with "${READ_ALL_LABEL}": ${await A.page.$eval(".room-agents", (e) => e.textContent)}`); });
+  const owlState = (await pageFetch(A.page, "GET", `/rooms/${roomId}/agents`)).body?.find?.((x) => x.agent?.id === owlMade.body.agent.id);
+  if (owlState?.scope !== "full") throw new Error(`${owl} after the ticked ADD, GET /rooms/:id/agents: ${JSON.stringify(owlState)}`);
+  // Removed, then added again with the box left unticked: the API brings its old full scope back with it, and the
+  // owner's "no" narrows it (cold review, 2026-12-17).
+  const owlOut = await pageFetch(A.page, "DELETE", `/rooms/${roomId}/agents/${owlMade.body.agent.id}`);
+  if (owlOut.status >= 300) throw new Error(`removing ${owl} from the room: ${owlOut.status} ${JSON.stringify(owlOut.body)}`);
+  await A.page.waitForFunction((n) => ![...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, owl);
+  await clickText(A.page, ".room-agents button", "+ ADD MY AGENT");
+  await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-add-list .member-name")].some((e) => e.textContent === n), { timeout: T }, owl);
+  if (await A.page.$eval(".room-agents .ra-readall input", (i) => i.checked)) throw new Error(`"${READ_ALL_LABEL}" is ticked when the popover opens again`);
+  await A.page.evaluate((n) => [...document.querySelectorAll(".room-agents .ra-add-list li")].find((li) => li.querySelector(".member-name")?.textContent === n)?.querySelector(".ra-go")?.click(), owl);
+  const owlBack = await A.page.waitForFunction((n) => {
+    const row = [...document.querySelectorAll(".room-agents .ra-agent")].find((r) => r.querySelector(".member-name")?.textContent === n);
+    const t = row?.querySelector(".ra-abilities")?.textContent;
+    return t?.startsWith("Reads since it joined") ? t : false;
+  }, { timeout: T }, owl).then((h) => h.jsonValue()).catch(async () => { throw new Error(`${owl}'s row, added back unticked: ${await A.page.$eval(".room-agents", (e) => e.textContent)}`); });
+  const owlNow = (await pageFetch(A.page, "GET", `/rooms/${roomId}/agents`)).body?.find?.((x) => x.agent?.id === owlMade.body.agent.id);
+  if (owlNow?.scope !== "since_join") throw new Error(`${owl} added back unticked, GET /rooms/:id/agents: ${JSON.stringify(owlNow)}`);
+  log(`${width}px: ${owl} removed and added back with the box unticked: "${owlBack}", the API holds since_join`);
+  const gone = await pageFetch(A.page, "DELETE", `/agents/${owlMade.body.agent.id}`);
+  if (gone.status >= 300) throw new Error(`deleting ${owl}: ${gone.status} ${JSON.stringify(gone.body)}`);
+  await A.page.waitForFunction((n) => ![...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, owl);
+  await closeMembers(A.page);
+  log(`${width}px: Avery ticked "${READ_ALL_LABEL}" and added ${owl}: its row says "${owlRow}", the API holds scope full; ${owl} deleted again`);
 
   // Avery narrows it the way an owner does: ⚙ AGENT SETTINGS reads the default (every member, 5, 2), she picks "The
   // owner and mods" and saves.
@@ -597,8 +648,8 @@ async function realFlow({ base, api }, width) {
   await B.page.$eval(box, (el) => { el.focus(); el.select(); });
   await B.page.keyboard.press("Backspace");
   await B.page.type(box, "@Por");
-  await B.page.waitForFunction((n) => [...document.querySelectorAll("ul.mentions li[role=option]")].some((li) => li.textContent.includes(n)), { timeout: T }, agentName);
-  await clickText(B.page, "ul.mentions li[role=option]", agentName);
+  await B.page.waitForFunction((n) => [...document.querySelectorAll(".mentions li[role=option]")].some((li) => li.textContent.includes(n)), { timeout: T }, agentName);
+  await clickText(B.page, ".mentions li[role=option]", agentName);
   await sleep(150); // the composer puts the caret after "@Name " on the next frame; a person never types faster
   await B.page.type(box, "is the porch light on?");
   if (await B.page.$(".agent-mention-hint")) throw new Error("the hand-typed line still shows after the agent was picked from the list");
@@ -822,6 +873,15 @@ async function realFlow({ base, api }, width) {
   const muted = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "still here" });
   if (muted.status !== 403 || muted.body?.error !== "You are muted in this room") throw new Error(`muted agent's post: ${muted.status} ${JSON.stringify(muted.body)}`);
   log(`${width}px: Blake (now a mod) muted it from the popover; Avery sees "${agentName} is muted"; the agent's next post -> 403 "${muted.body.error}"`);
+  // 2026-12-17: a mod's + ADD MY AGENT (the room is "the owner and mods" now, so he is offered his own) has no
+  // "Let it read everything": the API gives full to the room's owner alone.
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT");
+  await B.page.waitForFunction((n) => [...document.querySelectorAll('.ra-pop[aria-label="Add my agent"] .ra-add-list .member-name')].some((e) => e.textContent === n), { timeout: T }, blakeAgent)
+    .catch(async () => { throw new Error(`Blake (a mod)'s + ADD MY AGENT: ${await B.page.$eval('.ra-pop[aria-label="Add my agent"]', (e) => e.textContent).catch(() => "(none)")}`); });
+  await sleep(600); // the popover's re-read of the room (GET /rooms/:id) lands
+  if (await B.page.$('.ra-pop[aria-label="Add my agent"] .ra-readall')) throw new Error(`Blake (a mod) is offered "${READ_ALL_LABEL}"`);
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT"); // closes it
+  log(`${width}px: Blake (a mod) is offered his own agent with no "${READ_ALL_LABEL}"`);
   await closeMembers(B.page);
 
   // 10. AGENT ACTIVITY for the owner.
@@ -1125,7 +1185,7 @@ async function mockFlow() {
   await clickText(M.page, "li.agent-card[aria-label='Bench Bot'] .agent-actions button", "DELETE");
   await clickText(M.page, ".confirm button", "DELETE AGENT");
   await M.page.waitForFunction(() => !document.querySelector("li.agent-card[aria-label='Bench Bot']"), { timeout: T });
-  await clickText(M.page, "a", "◀ ROOMS");
+  await clickSpine(M.page, "a.spine-mark"); // card #34: the page is in the shell; its "◀ ROOMS" crumb went
   await (await M.page.waitForSelector(handLink)).click();
   await M.page.waitForSelector(".room-agents");
   await M.page.waitForFunction(() => [...document.querySelectorAll(".ra-held .ra-held-row")].some((r) => r.textContent.includes("Bench Bot") && r.textContent.includes("Deleted. Its limits here (can't post) hold nobody now")), { timeout: T })

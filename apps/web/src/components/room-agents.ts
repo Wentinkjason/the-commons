@@ -61,6 +61,67 @@ export const ADD_EXPLAINER = [
 ] as const;
 
 /**
+ * + ADD MY AGENT with nothing to offer (2026-12-17, the header's door: someone with no agent yet presses it and needs to
+ * know what to do next). Followed by the MY AGENTS link (RoomAgents.tsx).
+ */
+export function addEmptyLine(hasAgents: boolean): string {
+  return hasAgents
+    ? "All your agents are already here."
+    : "You have no agents yet. Make one on YOUR AGENTS, then come back here and add it.";
+}
+
+/**
+ * Reading my agents for + ADD MY AGENT (2026-12-17): a failed read is a failure, never an empty list (a network error
+ * read "You have no agents yet" before). The popover says MINE_FAILED with TRY AGAIN (RoomAgents.tsx).
+ */
+export type MineRead = { agents: AgentView[] } | { failed: true };
+export async function readMine(list: () => Promise<AgentView[]>): Promise<MineRead> {
+  try { return { agents: await list() }; } catch { return { failed: true }; }
+}
+export const MINE_FAILED = "Couldn't load your agents.";
+
+/**
+ * "Let it read everything" in the add popover (2026-12-17, beta tester K: "new agents can't see a room's earlier
+ * messages"): the room's owner only, off by default, because the API gives `full` to the owner alone
+ * (apps/api/src/rooms/agents.ts OWNER_ONLY_FULL). The default stays `since_join` for everyone.
+ */
+export const offersReadAll = (myRole: RoomRole | undefined): boolean => myRole === "owner";
+export const READ_ALL_LABEL = "Let it read everything";
+export const READ_ALL_MEANING = "It can also read messages posted before it joined.";
+
+/**
+ * Add, then (box ticked) widen through the existing permission PATCH, which enforces the owner-only rule. A refused add
+ * throws as before; a refused widen comes back as `scopeError`, said plainly: the agent is in, at its default reads.
+ * Box NOT ticked (`readAll` false: the owner saw it and left it): an agent removed earlier comes back with the settings
+ * it had, `full` included (apps/api/src/rooms/agents.ts), so one that did is narrowed to `since_join` (cold review,
+ * 2026-12-17). `undefined`: no box was shown (a mod, a member), so nothing is changed.
+ */
+export async function addAgentWithScope(
+  io: { add: () => Promise<Pick<RoomMember, "agent"> | undefined>; widen: () => Promise<unknown>; narrow: () => Promise<unknown> },
+  readAll: boolean | undefined, name: string,
+): Promise<{ scopeError?: string }> {
+  const member = await io.add();
+  if (readAll === undefined) return {};
+  if (!readAll) {
+    if (member?.agent?.scope !== "full") return {};
+    try {
+      await io.narrow();
+      return {};
+    } catch (e) {
+      const why = e instanceof Error && e.message ? e.message : "the change didn't go through";
+      return { scopeError: `${name} is in the room and can still read everything, as it could when it was here before: ${why}` };
+    }
+  }
+  try {
+    await io.widen();
+    return {};
+  } catch (e) {
+    const why = e instanceof Error && e.message ? e.message : "the change didn't go through";
+    return { scopeError: `${name} is in the room, but it still reads only messages posted after it joined: ${why}` };
+  }
+}
+
+/**
  * The room owner's help, "Inviting someone and their agent" (2026-12-05, the site's owner: "Persist wants Ren in his
  * room... How would Persist go about inviting Ren? Is that clear in the documentation somewhere"). Shown to the room's
  * owner in the AGENTS part of the member list, under + ADD MY AGENT (RoomAgents.tsx InviteHelp): the room page is where

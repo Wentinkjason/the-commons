@@ -35,7 +35,7 @@ export function monsterNames(roster: readonly MonsterKind[]): string[] {
  * already played (runMonsters). Throws on a party size outside 1..5 or a map that isn't one (the caller checks first: a
  * programming error, never a member's).
  * 2026-12-17: `opts.boss`: the map's boss comes when the last regular falls (boss-engine.ts). Off unless asked for here:
- * the API and the mock ask. `opts.breather`: a trial, asked for by the balance sim alone (boss.ts ArenaBoss.breather).
+ * the API and the mock ask. `opts.breather`: they ask for it too, with every boss (boss.ts ArenaBoss.breather).
  */
 export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = DEFAULT_ARENA_MAP, opts: { boss?: boolean; breather?: boolean } = {}): ArenaState {
   if (heroes.length < ARENA_LIMITS.heroesMin || heroes.length > ARENA_LIMITS.heroesMax) throw new Error(`arena: 1 to ${ARENA_LIMITS.heroesMax} heroes`);

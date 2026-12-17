@@ -123,6 +123,13 @@ describe("+ INVITE's member search", () => {
     expect(invite).toHaveBeenCalledWith("r1", "u_dale");
     expect(text()).toContain(PEOPLE_SENTENCES.invited("Dale", "shop"));
   });
+
+  it("walk card #39: nobody listed before anything is typed says to type a name, never \"by that name\"", async () => {
+    vi.spyOn(api, "roomInviteCandidates").mockResolvedValue({ people: [] });
+    await draw(<InviteMembers roomId="r1" roomName="shop" />);
+    expect(text()).toContain(PEOPLE_SENTENCES.noOneYet);
+    expect(text()).not.toContain(PEOPLE_SENTENCES.noOne);
+  });
 });
 
 describe("the paste box", () => {

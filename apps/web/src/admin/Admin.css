@@ -4,7 +4,7 @@
    How to tell it works: e2e/beta-gate.mjs checks the sign-up page and both admin pages at 344, 390, 768, 1024 and 1440 px
    (no sideways scroll, every control on screen).
    Stale when styles.css renames its tokens or .box / .field / .btn / .modal. */
-.invite-only { color: var(--cyan); font-weight: 600; }
+.invite-only, .invite-welcome { color: var(--cyan); font-weight: 600; } /* invite-welcome: walk card #37, the link carried a code */
 
 .adm-page { align-items: start; }
 .box.adm-box { max-width: 760px; }

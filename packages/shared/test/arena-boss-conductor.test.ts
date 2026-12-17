@@ -1,6 +1,7 @@
 // What: the Conductor's own rules (src/arena/bosses/conductor.ts; Scout's design, card #8): each special's exact hexes and
 // what it does, the bridge switches, the carriage and the landing, the sweep that follows the party, shrinking a mark
-// nobody could leave, the turn of rest between warnings, phases crossed with a mark pending and both at once, and the
+// nobody could leave, the turn of rest between warnings, the walk and punch on a landing that hit nobody (12/17) and its
+// edges (the carriage, dazed, slowed, a shield), phases crossed with a mark pending and both at once, and the
 // fairness rule over many seeded positions and whole bot games.
 // Why: his floor is the whole fight; a hex wrong, or a warning with no way out, is a hit nobody could have avoided.
 // How to tell it works: `npx vitest run test/arena-boss-conductor.test.ts` (in packages/shared).
@@ -100,6 +101,89 @@ describe("Ticket Check", () => {
   });
 });
 
+describe("a landing that hit nobody (Scout, 12/17: he walks and punches on it)", () => {
+  const bossMoves = (s: ArenaState) => of(s, "move").filter((e) => e.unit === s.boss!.unit).length;
+
+  it("he walks and punches on the landing turn; the warning stays swing-free; the beat is unchanged", () => {
+    const s = station(["knight"], [[6, 3]], [8, 4]); // off the walkway, two from him
+    turn(s);
+    expect(marked(s)[0][0]).toBe("ticket");
+    expect([punches(s), bossMoves(s)]).toEqual([0, 0]); // the warning
+    turn(s);
+    expect(of(s, "land").map((e) => e.hit)).toEqual([[]]);
+    expect([punches(s), bossMoves(s)]).toEqual([1, 1]); // the landing: walked up to the knight and punched
+    turn(s); // the ordinary turn still comes before the next warning
+    expect([punches(s), s.boss!.marks.length]).toEqual([2, 0]);
+    turn(s);
+    expect([punches(s), s.boss!.marks.length]).toEqual([2, 1]);
+  });
+
+  it("a landing that hit anyone is his whole turn, even when another hero stands beside him", () => {
+    const s = station(["knight", "cleric"], [[6, 4], [8, 3]], [7, 4]);
+    turn(s);
+    turn(s); // the knight stays in it
+    expect(of(s, "land").map((e) => e.hit)).toEqual([[0]]);
+    expect([punches(s), bossMoves(s)]).toEqual([0, 0]);
+  });
+
+  it("a shield that blocks the whole mark: it hit nobody, so he punches", () => {
+    const s = station(["knight"], [[6, 4]], [7, 4]);
+    turn(s);
+    s.units[0].effects = [{ kind: "shield", by: 0, turns: 2 }];
+    turn(s, die(20)); // a 20 on the shield's die blocks the sweep
+    expect(of(s, "harm").filter((e) => e.cause === "ticket").map((e) => e.amount)).toEqual([0]);
+    expect(punches(s)).toBe(1);
+  });
+
+  it("dazed on the landing turn: nothing more; the next turn is an ordinary one, not lost", () => {
+    const s = station(["knight"], [[6, 3]], [8, 4]);
+    turn(s);
+    bossApi(s, die(10)).effect("dazed", 1);
+    turn(s);
+    expect(of(s, "dazed")).toHaveLength(1);
+    expect([punches(s), bossMoves(s)]).toEqual([0, 0]);
+    turn(s);
+    expect([punches(s), s.boss!.marks.length]).toEqual([1, 0]); // he walks and punches, and calls nothing
+    turn(s);
+    expect(s.boss!.marks).toHaveLength(1);
+  });
+
+  it("slowed on the landing turn: he walks only as far as he can, and punches only who is in reach", () => {
+    const s = station(["knight"], [[4, 3]], [8, 4]);
+    turn(s);
+    bossApi(s, die(10)).effect("pinned", 1);
+    turn(s);
+    expect([punches(s), bossMoves(s)]).toEqual([0, 0]);
+    expect(boss(s)).toMatchObject(cr(8, 4));
+  });
+
+  it("a phase crossed with the mark pending: the empty landing still punches, and the new phase waits a turn as before", () => {
+    const s = station(["knight"], [[6, 3]], [8, 4]);
+    turn(s);
+    bossApi(s, die(10)).hurt(7);
+    turn(s);
+    expect([s.boss!.phase, punches(s)]).toEqual([1, 1]);
+    turn(s);
+    expect([s.boss!.phase, s.boss!.marks.length]).toEqual([2, 0]);
+    turn(s);
+    expect(marked(s)[0][0]).toBe("platform");
+  });
+
+  it("Final Call on nobody: open, and he punches on it", () => {
+    const s = station(["knight"], [[10, 7]], [10, 5], { phase: 3, memo: { changed: true } });
+    turn(s);
+    expect(marked(s)[0][0]).toBe("finalcall");
+    turn(s);
+    expect([defence(s), punches(s)]).toEqual([10, 1]);
+  });
+
+  it("a warning skipped for want of a way out is an ordinary turn, as before (one punch, no second)", () => {
+    const s = station(["knight", "cleric"], [[5, 4], [4, 4]], [6, 4], { phase: 2, memo: REPEATS });
+    turn(s);
+    expect([s.boss!.marks.length, punches(s)]).toEqual([0, 1]);
+  });
+});
+
 describe("the bridge switches", () => {
   it("one payout a warning: 2 defence off until his next ordinary turn, and the sweep still lands", () => {
     const s = station(["knight", "cleric", "warden"], [[6, 3], [6, 5], [5, 4]], [7, 4]);
@@ -144,14 +228,17 @@ describe("Platform Change", () => {
     turn(s);
     expect(boss(s)).toMatchObject(cr(10, 4));
     expect(of(s, "move").at(-1)).toMatchObject({ how: "carriage" });
-    expect(s.units[0]).toMatchObject({ ...cr(10, 3), hp });
+    expect(s.units[0]).toMatchObject(cr(10, 3));
+    expect(of(s, "harm").filter((e) => e.cause === "platform")).toEqual([]); // the landing itself missed him
+    expect(s.units[0].hp).toBe(hp - of(s, "attack").find((e) => e.unit === s.boss!.unit)!.amount);
     expect(says(s).filter((t) => /carriage/i.test(t))).toHaveLength(1);
-    expect(punches(s)).toBe(0); // beside him now, and still no swing
+    expect(punches(s)).toBe(1); // the landing hit nobody: he punches the knight beside him, from where the carriage put him
+    expect(of(s, "move").filter((e) => e.unit === s.boss!.unit).map((e) => e.how)).toEqual(["carriage"]); // the carriage was his walk
     const t = station(["knight"], [[10, 3]], [7, 4], { phase: 2, memo: { changed: true, carriage: true } });
     turn(t);
     expect(marked(t)).toEqual([["platform", LANDING]]);
     turn(t);
-    expect(boss(t)).toMatchObject(cr(7, 4));
+    expect(of(t, "move").filter((e) => e.unit === t.boss!.unit).map((e) => e.how)).not.toContain("carriage"); // he walks on his own feet
     expect(says(t)).toEqual([]);
   });
 
@@ -376,16 +463,17 @@ describe("fairness, over many seeded positions", () => {
 });
 
 describe("whole bot games", () => {
-  it("1 to 5 heroes: they end, every mark can be left, no swing on a turn he warns or lands, a rest between, words in full", () => {
+  it("1 to 5 heroes: they end, every mark can be left, no swing on a warning or a landing that hit, a rest between, words in full", () => {
+    const SPECIALS = ["ticket", "platform", "finalcall"];
     const phases = new Set<number>();
     const kinds = new Set<string>();
-    let met = 0, won = 0;
+    let met = 0, won = 0, landSwings = 0;
     for (let n = 1; n <= 5; n++) {
       for (let g = 0; g < 16; g++) {
         const draw = seeded(5000 + 31 * g + n);
         const s = startArena(Array.from({ length: n }, (_, i) => ({ kind: ARENA_HEROES[(g + i) % ARENA_HEROES.length], name: `H${i}` })), draw, "last-stop", { boss: true });
         const name = `${n} heroes, game ${g}`;
-        let seen = 0, warned = -9, landed = -9;
+        let seen = 0, warned = -9, landed = -9, struck = -9;
         for (let k = 0; k < 1000 && s.status === "playing"; k++) {
           const before = s.boss!.seq;
           playBotTurn(s, draw);
@@ -398,7 +486,9 @@ describe("whole bot games", () => {
             if (e.t === "boss" && e.beat === "rise") met++;
             if (e.t === "land") { expect(e.round, name).toBe(warned + 1); landed = e.round; }
             if (e.t === "mark") { expect(e.round - landed, name).toBeGreaterThanOrEqual(2); warned = e.round; kinds.add(e.mark.kind); }
-            if (e.t === "attack" && e.unit === s.boss!.unit) expect([warned, landed], name).not.toContain(e.round);
+            // A mark that hit someone: damage got through, or a bubble or a guard took it (a blocked one hit nobody).
+            if (e.t === "harm" && e.by === s.boss!.unit && SPECIALS.includes(e.cause) && (e.amount > 0 || e.absorbed || e.meant !== undefined)) struck = e.round;
+            if (e.t === "attack" && e.unit === s.boss!.unit) { expect([warned, struck], name).not.toContain(e.round); if (e.round === landed) landSwings++; }
           }
         }
         expect(s.status, name).not.toBe("playing");
@@ -410,5 +500,6 @@ describe("whole bot games", () => {
     expect([...kinds].sort()).toEqual(["finalcall", "platform", "ticket"]);
     expect(met).toBeGreaterThan(20);
     expect(won).toBeGreaterThan(0);
+    expect(landSwings).toBeGreaterThan(10); // he does punch on empty landings
   }, 60_000);
 });

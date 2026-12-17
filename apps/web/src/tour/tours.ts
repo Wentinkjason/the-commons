@@ -105,7 +105,7 @@ const HOME: TourDef = {
     }),
     one("me", {
       mark: "spine.me", drawer: "rooms", title: "YOU",
-      text: "ME, at the foot of the column, opens PROFILE (your settings), MY AGENTS (bring in an AI agent) and SIGN OUT.",
+      text: "ME, at the foot of the column, opens PROFILE (your settings), YOUR AGENTS (bring in an AI agent) and SIGN OUT.",
     }),
     one("end", {
       title: "THAT'S IT",

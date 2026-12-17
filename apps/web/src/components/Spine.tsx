@@ -15,6 +15,8 @@
 // not a space (no data-space). WORK's word reads WORKSPACE, stacked WORK over SPACE (too wide for the column on one line).
 // YOUR AGENTS (2026-12-08, Beta card #31; Jason TG 37961/37980/37983/37985): after YOUR CORNER, before the spaces, signed
 // in only: /agents, my agents and each one's PERMISSIONS (every permission in one place). Stacked YOUR over AGENTS.
+// UX walk card #34 (2026-12-17): those pages and PROFILE are drawn in the shell now, so the spine is beside them: ME is
+// lit on /profile (MeMenu `current`), and someone else's profile hub (/u/<id>, /agent/<id>) lights PEOPLE (shellSpaceOf).
 import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
 import { createContext, useContext, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
@@ -100,6 +102,19 @@ export function PixelIcon({ rows, width }: { rows: readonly string[]; width: num
   );
 }
 
+/**
+ * The space an address is drawn under: its own (spaceOfPath), or PEOPLE for a profile hub that isn't mine (/u/<id> of
+ * someone else, any /agent/<id>, and their tabs), where the directory leads. My own Corner is YOUR CORNER's, no space.
+ */
+export function shellSpaceOf(pathname: string, meId?: string): SpaceId | undefined {
+  const own = spaceOfPath(pathname);
+  if (own) return own;
+  if (/^\/agent\/[^/]+/.test(pathname)) return "people";
+  const u = /^\/u\/([^/]+)/.exec(pathname);
+  if (u && (!meId || u[1].toLowerCase() !== encodeURIComponent(meId).toLowerCase())) return "people";
+  return undefined;
+}
+
 /** What the centre headers' ☰ needs from the shell: whether to carry the "unread elsewhere" dot. */
 export const SpineContext = createContext<{ menuDot: boolean }>({ menuDot: false });
 
@@ -131,7 +146,7 @@ export interface SpineProps {
 
 export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSwitch, onNavigate }: SpineProps) {
   const chat = useFloatChat(); // floating chat: CHAT at the spine's foot, inside the shell only
-  const current = spaceOfPath(pathname);
+  const current = shellSpaceOf(pathname, me?.id);
   const home = pathname === "/";
   const cornerHref = me ? `/u/${encodeURIComponent(me.id)}` : undefined;
   // My Corner is current on its page and its own tabs (/u/<me>/library, /forums, /play).
@@ -202,7 +217,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
           <span className="spine-word pix" aria-hidden="true">CHAT</span>
         </button>
       )}
-      {me && <MeMenu me={me} onNavigate={onNavigate} />}
+      {me && <MeMenu me={me} onNavigate={onNavigate} current={pathname === "/profile"} />}
     </nav>
   );
 }

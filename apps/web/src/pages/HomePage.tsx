@@ -58,10 +58,13 @@
 // Wide pages (2026-12-09, docs/UX-WALK.md): with no room open and nobody to list (home, /workspace, /browse, the
 // TABLETOP landing) the member panel is left out (.app.no-right) instead of standing as an empty 240 px column; the
 // centre takes the width. A room, a board, a doc, a poll or a table keeps it.
-import { DM_REQUEST_SENTENCES, ROOM_RESTORE_DAYS, isDmRequested, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+// UX walk card #34 (2026-12-17): `page` draws a personal page (ME > PROFILE, YOUR AGENTS, a profile hub /u/:id or
+// /agent/:id and its tabs) in the centre of this same shell (components/ShellPage.tsx), with no member panel; they
+// used to be lone pages with no spine, no bell and no ☰. Someone else's hub is PEOPLE's on the spine and in the rail.
+import { DM_REQUEST_SENTENCES, ROOM_RESTORE_DAYS, isDmRequested, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
 import "../components/RoomDelete.css";
@@ -86,7 +89,8 @@ import { bootGate } from "../home/load-gate";
 import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): the picture holds while this page loads
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
-import { MenuButton, Spine, SpineContext } from "../components/Spine";
+import { MenuButton, Spine, SpineContext, shellSpaceOf } from "../components/Spine";
+import { ShellContext } from "../components/ShellPage"; // UX walk card #34: the personal pages in this shell
 import { WorkspaceView } from "../components/WorkspaceView";
 import { rememberRoom, tabStore, workHref } from "../components/spine-state";
 import { LibraryList, LibraryView } from "../library/LibraryView"; // SPACES-SPEC L1b
@@ -111,7 +115,9 @@ import { withNotify } from "../components/RoomNotify"; // every message rings (2
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
-export function HomePage({ browse = false, board = false, docs = false, polls = false, workspace = false, tabletop = false, library = false, games = false, forums = false, glossary = false, people = false }: { browse?: boolean; board?: boolean; docs?: boolean; polls?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean; glossary?: boolean; people?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, polls = false, workspace = false, tabletop = false, library = false, games = false, forums = false, glossary = false, people = false, page }: { browse?: boolean; board?: boolean; docs?: boolean; polls?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean; glossary?: boolean; people?: boolean; page?: ReactNode } = {}) {
+  // UX walk card #34 (2026-12-17): a personal page (PROFILE, YOUR AGENTS, a profile hub) drawn in this shell's centre.
+  const own = !!page;
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
@@ -167,8 +173,8 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
   const [tableLookup, setTableLookup] = useState<{ tid: string; roomId?: string; missing?: boolean }>();
   const tableRoom = tid ? tableRoomOf(rooms, tid) : undefined;
   const tableRoomId = tid ? tableRoom?.id ?? (tableLookup?.tid === tid ? tableLookup.roomId : undefined) : undefined;
-  const home = !browse && !workspace && !tabletop && !library && !games && !forums && !glossary && !people && !roomId;
-  const activeId = browse || home || workspace || library || games || forums || glossary || people ? undefined : tabletop ? tableRoomId : roomId;
+  const home = !browse && !workspace && !tabletop && !library && !games && !forums && !glossary && !people && !own && !roomId;
+  const activeId = browse || home || workspace || library || games || forums || glossary || people || own ? undefined : tabletop ? tableRoomId : roomId;
   const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
   // Floating chat: its state, and the room it shows right now (read by the socket handler below through a ref).
@@ -349,7 +355,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
   // page is loading while its room list, the open room (a room, its board or docs, a table) or a table it is still
   // looking up is out; a failed load is not loading (the error page shows). The Library's pages say so themselves.
   const tableMissing = !!tid && tableLookup?.tid === tid && !!tableLookup.missing;
-  usePageLoading(!library && !forums && !glossary && !people && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
+  usePageLoading(!library && !forums && !glossary && !people && !own && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
 
   // The load screen's first data (home/load-gate.ts): the room list and, on a room's own address, that room (its read
   // answered, or failed and the page says so), so what the picture uncovers is the page that stays. A table room's /r/
@@ -374,7 +380,8 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
 
   // SPACES-SPEC S1: the space whose list the rail shows: the page's own space (Home shows WORK's). In the phone's drawer
   // a tap on another space's entry switches it (Spine.tsx); closing the drawer puts it back.
-  const pageSpace: SpaceId = spaceOfPath(loc.pathname) ?? "work";
+  // UX walk card #34: someone else's profile hub is PEOPLE's (Spine.tsx shellSpaceOf), so the rail lists PEOPLE beside it.
+  const pageSpace: SpaceId = shellSpaceOf(loc.pathname, me?.id) ?? "work";
   const [listSpace, setListSpace] = useState<SpaceId>(pageSpace);
   useEffect(() => { if (drawer !== "rooms") setListSpace(pageSpace); }, [drawer, pageSpace]);
   // The spine's marks, from the room list's own unread counts. (Notification kinds of other spaces join here when such a
@@ -518,12 +525,18 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
     setRoom((prev) => (prev && prev.id === r.id ? withNotify(prev, r.myNotify) : prev));
   }, []);
 
+  const shellCtx = useMemo(() => ({ openRooms: () => setDrawer("rooms") }), []);
   if (loadFailed && !rooms) {
     return <ErrorPage kind="load" detail={error} onRetry={() => { setLoadFailed(false); setError(undefined); setTries((t) => t + 1); }} />;
   }
 
   // Wide pages (2026-12-09): no member panel where nothing of a room is open and it would list nobody.
-  const noRight = library || games || forums || glossary || people || (!activeId && members.length === 0);
+  const noRight = library || games || forums || glossary || people || own || (!activeId && members.length === 0);
+  // Walk card #39 (2026-12-17): what the room's one header reports back, the same on CHAT, BOARD, DOCS and POLLS.
+  const headActions = (r: Room) => ({
+    onDeleted: (id: string) => roomGone(id, true, r.name), onVisibility, onLeft: (id: string) => roomLeft(id, r.name), onAbout, onNotify,
+    onStale: refreshOpenRoom,
+  });
   return (
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
@@ -573,7 +586,10 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
         {/* Outside review 2026-12-02, M24: a centre that throws while drawing shows a note with TRY AGAIN in its place;
             the room list, spine and members stay usable. A new address clears it. */}
         <ErrorBoundary variant="panel" resetKey={loc.key}>
-        {library ? (
+        {own ? (
+          // UX walk card #34 (2026-12-17): PROFILE, YOUR AGENTS or a profile hub (components/ShellPage.tsx), no member panel.
+          <ShellContext.Provider value={shellCtx}>{page}</ShellContext.Provider>
+        ) : library ? (
           // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
           <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
         ) : people ? (
@@ -618,6 +634,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
           // POLLS (2026-12-05): the room's polls, or one of them, in place of its chat (CHAT | BOARD | DOCS | POLLS).
           <PollsView
             key={room.id}
+            actions={headActions(room)}
             room={room}
             pollId={pollId}
             members={members}
@@ -629,6 +646,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
           // PHASE3-SPEC D3: the room's documents, or one of them, in place of its chat (CHAT | BOARD | DOCS).
           <DocsView
             key={room.id}
+            actions={headActions(room)}
             room={room}
             docId={docId}
             members={members}
@@ -640,6 +658,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
           // PHASE3-SPEC B2b: the room's board in place of its chat (the CHAT | BOARD switch in either header).
           <BoardView
             key={room.id}
+            actions={headActions(room)}
             room={room}
             boardId={boardId}
             cardId={cardId}
@@ -663,6 +682,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
             onLeft={(id) => roomLeft(id, room.name)}
             onAbout={onAbout}
             onNotify={onNotify}
+            onStale={refreshOpenRoom}
           />
         ) : (
           <div className="empty">

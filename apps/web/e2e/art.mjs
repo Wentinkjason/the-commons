@@ -507,7 +507,9 @@ async function realFlow({ base }) {
     const tall = m.vw <= 760 ? 120 : m.vw >= 1100 ? 220 : 170;
     if (Math.abs(m.ch - tall) > 1) throw new Error(`the profile cover is ${m.ch} px tall at ${m.vw}, not ${tall}`);
     if (m.l > m.box.l + 4 || m.r < m.box.r - 4 || m.t > m.box.t + 4) throw new Error(`the profile cover does not span the card's top: ${JSON.stringify(m)}`);
-    if (m.vw <= 760 && m.box.t > 30) throw new Error(`on a phone the profile card does not start at the top (its top at ${m.box.t})`);
+    // Since 2026-12-17 the page is in the app's shell: the card starts under the centre's header, not at the screen's top.
+    const under = await A.page.$eval(".shell-head", (e) => e.getBoundingClientRect().bottom);
+    if (m.vw <= 760 && m.box.t - under > 30) throw new Error(`on a phone the profile card does not start under the header (its top at ${m.box.t}, the header ends at ${under})`);
     if (shoot) await shoot();
     return m;
   }, shotsOf("profile-cover"));

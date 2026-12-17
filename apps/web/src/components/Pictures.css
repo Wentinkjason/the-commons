@@ -64,6 +64,7 @@
 
 /* The room's files in the member panel (RoomFiles.tsx). */
 .room-files { padding: 4px 0 8px; }
+.room-files.is-settings { padding: 0; } /* walk card #39: inside ⚙'s FILES… dialog */
 .room-files-line { margin: 0 0 6px; overflow-wrap: anywhere; }
 .room-files-agents { margin: 2px 0 8px; }
 .room-files-who { border: 1px solid var(--line); padding: 6px 8px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }

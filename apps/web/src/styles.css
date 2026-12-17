@@ -164,13 +164,32 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .replybar .iconbtn { flex: none; margin-left: auto; }
 .replybar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .compose-error { color: var(--pink); font-size: 13px; margin-top: 6px; }
-.mentions { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 10; list-style: none; margin: 0; padding: 4px; min-width: min(240px, 100%); max-width: 100%;
-  max-height: min(260px, 40dvh); overflow-y: auto; /* run 3 (UX 12): never above the screen's top */
+.mentions { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 10; padding: 4px; min-width: min(280px, 100%); max-width: 100%;
+  max-height: min(310px, 40dvh); display: flex; flex-direction: column; /* run 3 (UX 12): never above the screen's top */
   background: var(--navy2); border: var(--bar) solid var(--line); box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
-.mentions li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; font-size: 14px; min-width: 0; }
+/* Card #32: the names scroll; the footer (what is ticked, ADD n) stays in view under them. */
+.mentions-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.mentions li { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; cursor: pointer; font-size: 14px; min-width: 0; min-height: 36px; }
 .mentions li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mentions li.on { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
 .mentions .tag { margin-left: 0; }
+.mentions li > .mention-tick { flex: none; align-self: stretch; width: 36px; display: grid; place-items: center; }
+.mention-box { width: 18px; height: 18px; display: grid; place-items: center; border: 2px solid var(--dim); color: var(--navy); font-size: 13px; font-weight: 700; line-height: 1; }
+.mention-tick.is-on .mention-box { background: var(--accent); border-color: var(--accent); }
+.mention-tick.is-off { cursor: default; }
+.mention-tick.is-off:not(.is-on) .mention-box { opacity: .35; }
+.mention-tick.is-off.is-on .mention-box { opacity: .6; }
+.mentions li > .mention-name { flex: 0 1 auto; }
+.mention-already { flex: none; margin-left: auto; }
+.mentions-foot { display: flex; align-items: center; gap: 8px; padding: 6px 4px 2px 8px; border-top: 2px solid var(--line); margin-top: 4px; flex: none; }
+.mentions-status { color: var(--dim); flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mentions-add { flex: none; min-height: 36px; padding: 0 12px; }
+/* Touch: every row, every box and ADD n are 44 px to a finger. */
+@media (pointer: coarse) {
+  .mentions li { min-height: 44px; padding-top: 0; padding-bottom: 0; }
+  .mentions li > .mention-tick { width: 44px; min-height: 44px; }
+  .mentions-add { min-height: 44px; min-width: 44px; }
+}
 
 /* ------------------------------------------------------------------ avatars + members */
 .avatar { flex: none; display: inline-grid; place-items: center; overflow: hidden; }

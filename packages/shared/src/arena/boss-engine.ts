@@ -14,7 +14,7 @@ import { log } from "./events.js";
 import { occupancy, pathCosts } from "./pathing.js";
 import { flatHit, harm, strike, targetsFrom, walk } from "./combat.js";
 import { monsterPlan } from "./turns.js";
-import { BOSS_EXIT, BOSS_HP_PER_HERO, type ArenaMark, type BossApi } from "./boss.js";
+import { BOSS_EXIT, bossHp, type ArenaMark, type BossApi } from "./boss.js";
 import { BOSS_RULES } from "./bosses/index.js";
 import { usableProp } from "./boss-state.js";
 
@@ -51,7 +51,7 @@ export function bossComing(s: ArenaState): void {
     u.hp += got;
     back += got;
   }
-  if (back) log(s, { t: "say", text: `The heroes catch their breath: each gets back half of the HP it had lost (${back} in all).` });
+  if (back) log(s, { t: "say", text: `The heroes catch their breath: each gets back half of the HP they had lost (${back} in all).` });
 }
 
 /** Push a unit one hex in a direction; false when a wall, a pit, a unit or the edge stops it. */
@@ -70,7 +70,7 @@ export function bossRise(s: ArenaState, draw: Draw): void {
   const at = pickAnchor(s, b.anchor);
   const st = UNIT_STATS[b.kind];
   const heroes = s.units.filter((u) => u.side === "hero" && !u.summon).length;
-  const hp = rule.hp + BOSS_HP_PER_HERO * (heroes - 1);
+  const hp = bossHp(rule, heroes);
   const unit: ArenaUnit = {
     kind: b.kind, side: "monster", name: st.name, q: at.q, r: at.r, hp, ...(hp !== st.hp ? { maxHp: hp } : {}),
     dealt: 0, felled: 0, healed: 0, facing: 1,

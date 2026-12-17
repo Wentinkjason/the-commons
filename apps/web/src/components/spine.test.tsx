@@ -16,7 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { spaceMarks, type Me } from "@commons/shared";
 import { AuthContext } from "../auth";
-import { MenuButton, Spine, SpineContext, type SpineProps } from "./Spine";
+import { MenuButton, Spine, SpineContext, shellSpaceOf, type SpineProps } from "./Spine";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -229,8 +229,38 @@ describe("the spine", () => {
   });
 });
 
+describe("the lit item on the personal pages (UX walk card #34, 2026-12-17)", () => {
+  const lit = () => [...host.querySelectorAll('[aria-current="page"]')].map((el) => el.getAttribute("aria-label"));
+  it("ME on /profile, YOUR AGENTS on /agents, YOUR CORNER on my own hub, PEOPLE on anyone else's", () => {
+    mount("/profile");
+    expect(lit()).toEqual(["Me menu, Avery"]);
+    act(() => root?.unmount()); host.remove();
+    mount("/agents");
+    expect(lit()).toEqual(["Your agents"]);
+    act(() => root?.unmount()); host.remove();
+    mount("/u/u1/library");
+    expect(lit()).toEqual(["Your corner"]);
+    act(() => root?.unmount()); host.remove();
+    mount("/u/u2");
+    expect(lit()).toEqual(["People"]);
+    act(() => root?.unmount()); host.remove();
+    mount("/agent/a9/play");
+    expect(lit()).toEqual(["People"]);
+    act(() => root?.unmount()); host.remove();
+    mount("/agents/connect");
+    expect(lit()).toEqual([]);
+  });
+  it("shellSpaceOf: a space's own address first, PEOPLE for someone else's hub, none for mine", () => {
+    expect(shellSpaceOf("/glossary/x", "u1")).toBe("glossary");
+    expect(shellSpaceOf("/u/u2/forums", "u1")).toBe("people");
+    expect(shellSpaceOf("/u/U1", "u1")).toBeUndefined();
+    expect(shellSpaceOf("/agent/a1", "u1")).toBe("people");
+    expect(shellSpaceOf("/profile", "u1")).toBeUndefined();
+  });
+});
+
 describe("the me menu", () => {
-  it("opens PROFILE, MY AGENTS, SIGN OUT in that order, each 44 px tall by class, and nothing unbuilt", () => {
+  it("opens PROFILE, YOUR AGENTS, SIGN OUT in that order, each 44 px tall by class, and nothing unbuilt", () => {
     mount("/");
     expect(meBtn().getAttribute("aria-expanded")).toBe("false");
     expect(meBtn().getAttribute("aria-label")).toBe("Me menu, Avery");
@@ -238,7 +268,7 @@ describe("the me menu", () => {
     act(() => meBtn().click());
     expect(meBtn().getAttribute("aria-expanded")).toBe("true");
     const items = [...host.querySelectorAll(".me-menu .me-menu-item")];
-    expect(items.map((i) => i.textContent)).toEqual(["PROFILE", "MY AGENTS", "SIGN OUT"]);
+    expect(items.map((i) => i.textContent)).toEqual(["PROFILE", "YOUR AGENTS", "SIGN OUT"]);
     expect(items[0].getAttribute("href")).toBe("/profile");
     expect(items[1].getAttribute("href")).toBe("/agents");
     expect(host.textContent).not.toMatch(/IDEA INBOX|PIXEL PAD/);

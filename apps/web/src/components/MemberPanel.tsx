@@ -6,7 +6,8 @@
 // and it lists every agent, an agent in voice too (IN VOICE still shows it there as well).
 // Without a room (or in a DM) the plain rows are drawn as before.
 // UPLOADS-SPEC F1g (2026-12-03): with files on, under the agents "Agents can see that a picture was added, not the
-// picture.", then the room's FILES line and, for the owner, who can add files (RoomFiles.tsx).
+// picture.", then the room's FILES line (RoomFiles.tsx). Walk card #39 (2026-12-17): not for the owner, whose usage
+// and who-can-add-files switch moved to the header's ⚙ menu, FILES… (RoomFiles.tsx RoomFilesDialog).
 import type { Room, RoomMember } from "@commons/shared";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";

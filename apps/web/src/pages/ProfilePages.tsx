@@ -27,11 +27,16 @@
 // foot of ABOUT, and the page re-reads itself quietly (no LOADING) after a change.
 // Wide pages (2026-12-09, docs/UX-WALK.md: a 640 px card with 400 px of bare navy either side at 1440): from 1100 px the
 // card (Frame, every tab) is up to 1160 px, and a person's ABOUT puts the Corner beside LINKS, ROOMS and AGENTS.
+// UX walk card #34 (2026-12-17): the hub is drawn in HomePage's shell (main.tsx `page`): Frame is a ShellPage, its
+// header YOUR CORNER on my own hub and PEOPLE on anyone else's (the spine item lit beside it), the bell at its end; the
+// card's "◀ HOME" crumb is gone (the spine's HOME is beside it).
 // What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
 import { CornerProfile } from "../corner/CornerProfile";
 import { PersonActions } from "../people/PersonActions"; // PEOPLE (2026-12-06)
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../auth";
+import { ShellPage } from "../components/ShellPage"; // UX walk card #34: the hub inside the app's shell
 import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -89,14 +94,17 @@ export function ProfileTabs({ base, on }: { base: string; on: "about" | "library
  *  cropped to the strip; decoration), there from the first paint so nothing moves when the page arrives; on a phone the
  *  card starts at the top of the page instead of floating in the middle (Profiles.css). */
 export function Frame({ children, label }: { children: ReactNode; label: string }) {
+  const { me } = useAuth();
+  const { pathname } = useLocation();
+  const corner = me ? `/u/${encodeURIComponent(me.id)}` : undefined;
+  const mine = !!corner && (pathname.toLowerCase() === corner.toLowerCase() || pathname.toLowerCase().startsWith(`${corner.toLowerCase()}/`));
   return (
-    <main className="center-page profile-page" aria-label={label}>
+    <ShellPage title={<span className="name pix">{mine ? "YOUR CORNER" : "PEOPLE"}</span>} label={label} className="center-page profile-page">
       <div className="box profile-box">
         <div className="profile-cover"><Scene place="profile-cover" className="profile-cover-art" /></div>
-        <div className="row"><Link to="/" className="pix small-link">◀ HOME</Link></div>
         {children}
       </div>
-    </main>
+    </ShellPage>
   );
 }
 
@@ -253,7 +261,7 @@ export function AgentPage() {
       <p className="profile-owner">
         owned by{" "}
         {a.owner.id ? <Link to={`/u/${encodeURIComponent(a.owner.id)}`}>{a.owner.name}</Link> : <span>{a.owner.name}</span>}
-        {a.mine && <> · <Link to="/agents">EDIT IN MY AGENTS</Link></>}
+        {a.mine && <> · <Link to="/agents">EDIT IN YOUR AGENTS</Link></>}
       </p>
       {a.description && (
         <section className="profile-section" aria-labelledby="ap-about">

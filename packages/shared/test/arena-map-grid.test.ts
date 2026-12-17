@@ -141,6 +141,17 @@ describe("arena map grid (Beta card #50)", () => {
     expect(pictureOf(g.text)[4]).toContain("M2B");
   });
 
+  it("a door says what it is; the Bellfounder's bell hex is the one floor nobody can walk to", () => {
+    const g = arenaMapGrid("bellfounders-floor");
+    expect(g.text).toContain("`+` door (plays as floor, costs 1: you can stand on it; not an exit, and nothing comes in by it mid-fight)");
+    expect(g.hexes.filter((h) => h.unreachable)).toEqual([{ col: 6, row: 3, q: 5, r: 3, tile: "floor", blocked: false, unreachable: true }]);
+    expect(g.text).toContain("### Floor nobody can walk to");
+    for (const key of ARENA_MAP_KEYS.filter((k) => k !== "bellfounders-floor")) {
+      expect(arenaMapGrid(key).hexes.some((h) => h.unreachable), key).toBe(false);
+      expect(arenaMapGrid(key).text).not.toContain("Floor nobody can walk to");
+    }
+  });
+
   it("every map's boss is one of the registry's five, one a map", () => {
     const kinds = ARENA_MAP_KEYS.map((k: ArenaMapKey) => arenaMapGrid(k).boss.kind);
     expect([...kinds].sort()).toEqual(Object.keys(BOSS_RULES).sort());

@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
+import { meMenuItem } from "./lib/me-menu.mjs"; // card #41: SIGN OUT is in the ME menu only
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -468,7 +469,7 @@ async function realFlow({ base }) {
   // gets no notice (PHASE1-SPEC S2, "Public rooms").
   await B.page.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith("commons.seenVisibility.")), { timeout: T });
   await gotoReady(B.page, `${base}/profile`);
-  await clickText(B.page, "button", "SIGN OUT");
+  await meMenuItem(B.page, "signout"); // card #41: no longer beside SAVE on /profile
   await B.page.waitForFunction(() => location.pathname === "/signin", { timeout: T });
   const kept = await B.page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }));
   if (kept.local.length || kept.session.length) throw new Error(`after SIGN OUT this browser still holds ${JSON.stringify(kept)}`);

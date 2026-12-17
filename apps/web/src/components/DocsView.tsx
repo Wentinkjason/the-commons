@@ -27,12 +27,9 @@ import { api, type LiveEvent } from "../api/client";
 import { applyDocEvent, applyDocEvents, sortDocs, touchesDocList } from "../live/doc-list";
 import { changedWords, kindWords } from "../live/doc-peers";
 import { listWords } from "../model/words";
-import { NotificationBell } from "./NotificationBell";
-import { RoomTabs } from "./RoomTabs";
+import { RoomHead, type RoomHeadActions } from "./RoomHead"; // walk card #39: one header on every tab
 import "./Board.css";
 import "./Docs.css";
-import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
-import { PopOutButton } from "./FloatingChat"; // floating chat (2026-12-04): pop this room's chat out over its board or docs
 import { refusalLine } from "./refusal-help"; // the refusals ticket (2026-12-05)
 
 // The editor (yjs and the provider) loads only when a document is opened.
@@ -48,6 +45,8 @@ export interface DocsViewProps {
   meId: string;
   onOpenRooms: () => void;
   onOpenMembers: () => void;
+  /** Walk card #39 (2026-12-17): the header's menus and doors report back as on CHAT (RoomHead.tsx). */
+  actions?: RoomHeadActions;
 }
 
 /** What the list page is told after an archive (by the editor, through the navigation's state). */
@@ -57,30 +56,23 @@ export interface ArchivedNote { id: string; title: string }
 // a doc only its creator, the room owner or a mod may restore or archive says to ask one of them).
 const said = (e: unknown) => refusalLine(e, "That didn't work. Try again.");
 
-/** The kinds + NEW DOCUMENT offers (DESIGN-TOOLS-SPEC D1: diagrams and charts are drawn now), each in a line. */
+/**
+ * The kinds + NEW DOCUMENT offers (DESIGN-TOOLS-SPEC D1: diagrams and charts are drawn now), each in a line. Walk card
+ * #39 (2026-12-17): plain words first ("a diagram from simple text", "a chart from a data table"); the technical name
+ * each is written in comes after, in small print, for those who know it.
+ */
 type NewKind = "markdown" | "mermaid" | "chart";
-const NEW_KINDS: readonly { kind: NewKind; name: string; words: string }[] = [
+const NEW_KINDS: readonly { kind: NewKind; name: string; words: string; tech?: string }[] = [
   { kind: "markdown", name: "Markdown", words: "plain text with headings, lists and links, and a preview beside it." },
-  { kind: "mermaid", name: "Diagram", words: "a flowchart, sequence, timeline, Gantt chart or mind map, drawn from Mermaid text." },
-  { kind: "chart", name: "Chart", words: "bars, lines, points or areas, drawn from a Vega-Lite spec with its data written in it." },
+  { kind: "mermaid", name: "Diagram", words: "a diagram from simple text: a flowchart, timeline, Gantt chart or mind map.", tech: "Written in Mermaid." },
+  { kind: "chart", name: "Chart", words: "a chart from a data table: bars, lines, points or areas.", tech: "Written as a Vega-Lite spec." },
 ];
 
-export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMembers }: DocsViewProps) {
+export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMembers, actions }: DocsViewProps) {
   return (
     <section className="roomview boardview docsview" aria-label={`#${room.name} documents`}>
-      <header className="roomhead with-tabs">
-        <MenuButton onClick={onOpenRooms} />
-        <span className="head-title">
-          <span className="name pix" title={`#${room.name}`}>#{room.name.toUpperCase()}</span>
-        </span>
-        <RoomTabs room={room} current="docs" />
-        <span className="head-spacer" />
-        <PopOutButton roomId={room.id} />
-        <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
-          <span className="pix">{members.length}</span> ☺
-        </button>
-        <NotificationBell meId={meId} />
-      </header>
+      {/* Walk card #39 (2026-12-17): the room's one header (RoomHead.tsx), the same as on CHAT. */}
+      <RoomHead room={room} members={members} meId={meId} current="docs" onOpenRooms={onOpenRooms} onOpenMembers={onOpenMembers} actions={actions} />
       {docId ? (
         <Suspense fallback={<p className="board-empty pix muted docs-page">LOADING…</p>}>
           <DocOpen key={docId} room={room} docId={docId} members={members} meId={meId} />
@@ -225,7 +217,7 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
             {NEW_KINDS.map((k) => (
               <label key={k.kind} className="docs-kind-choice">
                 <input type="radio" name="docs-new-kind" value={k.kind} checked={kind === k.kind} onChange={() => setKind(k.kind)} />
-                <span><b>{k.name}</b> <span className="muted small">{k.words}</span></span>
+                <span><b>{k.name}</b> <span className="muted small">{k.words}</span>{k.tech && <> <span className="muted docs-kind-tech">{k.tech}</span></>}</span>
               </label>
             ))}
           </fieldset>

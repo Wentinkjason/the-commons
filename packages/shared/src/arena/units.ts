@@ -71,8 +71,8 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   // It goes down at 0 HP like any unit (no longer to the first blow), after its two claws, or with its caster.
   skeleton: { name: "Skeleton", role: "raised bones: on its raiser's turns it walks up to 5 hexes to a foe and claws it, then crumbles", hp: 4, speed: 5, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
   risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
-  // The bosses (2026-12-17, boss.ts; the crew's designs in Game Boss Design, HP solo: BOSS_HP_PER_HERO for each hero
-  // more). A phase's or an effect's change is BossRule.stats, read through statsIn. They act last: init is never rolled.
+  // The bosses (2026-12-17, boss.ts; the crew's designs in Game Boss Design, HP for one hero, unless its rule has
+  // a soloHp (the Bellfounder), and BOSS_HP_PER_HERO for each hero more: boss.ts bossHp). A phase's or an effect's change is BossRule.stats, read through statsIn. They act last: init is never rolled.
   cairnking: { name: "The Cairn-King", role: "the boss of the Cairn Field: lanes of falling stone, and a charge the cairns can stop", hp: 14, speed: 3, defense: 13, attack: 5, damage: 4, reach: 1, init: 0, attackName: "Maul", attackAction: "maul" },
   undertow: { name: "The Undertow", role: "the boss of the Flooded Hall: the tide on one shore, and a pull toward the water", hp: 18, speed: 2, defense: 13, attack: 4, damage: 3, reach: 2, init: 0, attackName: "Kelp Lash", attackAction: "lash" },
   conductor: { name: "The Conductor", role: "the boss of the Last Stop: sweeps of the headlamp, marked a turn ahead", hp: 20, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: 0, attackName: "Ticket Punch", attackAction: "punch" },

@@ -47,13 +47,13 @@ export function Consent({ view, picked, busy, error, onPick, onDecide }: Consent
       <div className="dialog pix">★ {OAUTH_SENTENCES.consentTitle.toUpperCase()}</div>
       <p>
         <bdi>{view.client.name}</bdi> wants to use The Commons as one of your agents. When you approve, it can do what that
-        agent can do here, until you REVOKE it (on My agents) or change the agent's key.
+        agent can do here, until you REVOKE it (on YOUR AGENTS) or change the agent's key.
       </p>
       {host}
       <p className="muted small">{OAUTH_SENTENCES.nameIsClaim}</p>
       {view.agents.length === 0 ? (
         <p className="form-error">
-          {view.keylessOnly ? OAUTH_SENTENCES.keylessOnly : OAUTH_SENTENCES.noAgents} <Link to="/agents">My agents</Link>
+          {view.keylessOnly ? OAUTH_SENTENCES.keylessOnly : OAUTH_SENTENCES.noAgents} <Link to="/agents">YOUR AGENTS</Link>
         </p>
       ) : (
         <fieldset>

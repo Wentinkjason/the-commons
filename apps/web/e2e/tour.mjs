@@ -631,7 +631,7 @@ async function realFlow() {
     if (one.join(" ") !== "agents.new agents.card agents.connect") throw new Error(`My agents with one at ${w}: ${one.join(" ")}`);
     await afterEnd(P, '[data-tour-end="agents"]', `My agents with one at ${w}`);
     await close(P);
-    log(`My agents at ${w}: with none, 2 steps (+ NEW AGENT, CONNECT AN AGENT); with one, 3 (its card lit); focus on MY AGENTS after`);
+    log(`My agents at ${w}: with none, 2 steps (+ NEW AGENT, CONNECT AN AGENT); with one, 3 (its card lit); focus on YOUR AGENTS after`);
   }
 
   // ---- 9. An agent's key on the tour routes.

@@ -189,7 +189,7 @@ export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: 
     const s = startArena([
       ...heroes.map((x) => ({ kind: x.hero as HeroKind, name: x.characterName, member: { type: x.memberType, id: x.memberId } })),
       ...npcHeroes(npcs),
-    ], playRandomInt, p.map, { boss: p.boss });
+    ], playRandomInt, p.map, { boss: p.boss, breather: p.boss }); // the breather comes with the boss (the owner, 2026-12-17)
     const added = driveOn(s, 1); // NPCs first in the order play at once
     const at = stamp(w.ctx);
     const [row] = await w.tx.insert(tableArenas).values({

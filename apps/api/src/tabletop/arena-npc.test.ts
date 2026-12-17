@@ -200,7 +200,7 @@ describe("the table's NPCs are the engine's: the same seeded fight over REST and
       v = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: arenaOf(v).turn!.number }));
     }
     const draw = seeded(4242 + key.length);
-    const e = startArena([{ kind: "knight", name: "Mara", member: { type: "user", id: s.o.id } }, ...npcHeroes(kinds)], draw, key, { boss: true }); // REST's default since 12/17: with the map's boss
+    const e = startArena([{ kind: "knight", name: "Mara", member: { type: "user", id: s.o.id } }, ...npcHeroes(kinds)], draw, key, { boss: true, breather: true }); // REST's default since 12/17: with the map's boss and its breather
     driveNpcs(e, draw);
     while (e.status === "playing") {
       actHero(e, currentUnit(e)!, "wait", undefined, draw);

@@ -77,13 +77,10 @@ import { CARD_DRAG_TYPE, dropRequest, dropSlot } from "./card-drag"; // Beta car
 import { ColumnMenu } from "./ColumnMenu"; // Beta card #38: the column's tools behind one ⋮
 import { MyCards } from "./MyCards";
 import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form";
-import { NotificationBell } from "./NotificationBell";
 import { refusalOf, type Refusal } from "./refusal-help"; // a column that still holds cards says how to empty it
 import { RefusalText } from "./RefusalText";
-import { RoomTabs } from "./RoomTabs";
+import { RoomHead, type RoomHeadActions } from "./RoomHead"; // walk card #39: one header on every tab
 import "./Board.css";
-import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
-import { PopOutButton } from "./FloatingChat"; // floating chat (2026-12-04): pop this room's chat out over its board or docs
 
 export interface BoardViewProps {
   room: Room;
@@ -95,12 +92,14 @@ export interface BoardViewProps {
   meId: string;
   onOpenRooms: () => void;
   onOpenMembers: () => void;
+  /** Walk card #39 (2026-12-17): the header's menus and doors report back as on CHAT (RoomHead.tsx). */
+  actions?: RoomHeadActions;
 }
 
 /** The API's sentence (both implementations put it in the error's message), or a plain fallback. */
 const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
 
-export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, onOpenMembers }: BoardViewProps) {
+export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, onOpenMembers, actions }: BoardViewProps) {
   const nav = useNavigate();
   const [boards, setBoards] = useState<BoardSummary[]>();
   const [board, setBoard] = useState<ShownBoard>();
@@ -223,7 +222,6 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
   /** B3b: a card write's answer (mine) on the board, by the same rule as an event: the higher rev wins. */
   const onCard = useCallback((c: CardSummary) => { const next = applyCardAnswer(boardRef.current, c); if (next !== boardRef.current) put(next); }, [put]);
 
-  const memberCount = members.length;
   const view = board && board.board.id === shownId ? board : undefined;
   const archivedShown = view?.board.archived === true;
   const mayChange = !!view && work && canChangeBoard(room.myRole, meId, view.board);
@@ -231,19 +229,8 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
 
   return (
     <section className="roomview boardview" aria-label={`#${room.name} board`}>
-      <header className="roomhead with-tabs">
-        <MenuButton onClick={onOpenRooms} />
-        <span className="head-title">
-          <span className="name pix" title={`#${room.name}`}>#{room.name.toUpperCase()}</span>
-        </span>
-        <RoomTabs room={room} current="board" />
-        <span className="head-spacer" />
-        <PopOutButton roomId={room.id} />
-        <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
-          <span className="pix">{memberCount}</span> ☺
-        </button>
-        <NotificationBell meId={meId} />
-      </header>
+      {/* Walk card #39 (2026-12-17): the room's one header (RoomHead.tsx), the same as on CHAT. */}
+      <RoomHead room={room} members={members} meId={meId} current="board" onOpenRooms={onOpenRooms} onOpenMembers={onOpenMembers} actions={actions} />
 
       <div className="board-page">
         <div className="board-bar">

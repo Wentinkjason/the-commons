@@ -36,6 +36,9 @@
 // PRESENCE_REFRESH_MS while the room is shown (useAgentPresence). e2e/agent-presence.mjs shows all five in one room.
 // YOUR AGENTS (2026-12-08, Beta card #31, decision b): the room's owner and mods get ROLE (Member / Guest) in the popover
 // (api.setMemberRole, the API's existing PATCH /rooms/:id/members/:type/:memberId); the agent's owner reads it on YOUR AGENTS.
+// THE DOOR (2026-12-17, beta testers K and Kevin: the member column folds away below 1101 px): AddAgentDoor puts this
+// file's AddMyAgent in the room header beside + INVITE (RoomView.tsx), at every width, in rooms and at tables; the column
+// keeps its own. e2e/add-agent-door.mjs.
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, RoomNotify, UpdateRoomAgentRequest } from "@commons/shared";
@@ -53,7 +56,7 @@ import { InlineConfirm } from "./AgentModal";
 import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
 import {
-  ADD_EXPLAINER, INVITE_HELP, INVITE_HELP_TITLE, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  ADD_EXPLAINER, addEmptyLine, addAgentWithScope, MINE_FAILED, offersReadAll, READ_ALL_LABEL, READ_ALL_MEANING, readMine, INVITE_HELP, INVITE_HELP_TITLE, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
   presenceById, presenceLine, type PresenceShown, rowActions, scopeMeaning, scopeWords, siblingNote, toggles, canTrust, isTrusted, trustButton, TRUSTED_EXPLAINER,
   TRUSTED_TAG,
 } from "./room-agents";
@@ -85,14 +88,17 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
   const myRole = room.myRole;
   const mod = !room.dm && (myRole === "owner" || myRole === "mod");
   const [mine, setMine] = useState<AgentView[]>();
+  const [mineFailed, setMineFailed] = useState(false);
   const [states, setStates] = useState<RoomAgentState[]>([]);
   const [openRow, setOpenRow] = useState<string>();
   const [activity, setActivity] = useState(false);
   const { saved } = useAgentSettings();
 
   // My agents: which rows are mine (RoomMember carries no owner id) and what I can add.
+  // 2026-12-17: a failed read is a failure (readMine), never an empty list ("You have no agents yet" was a lie then).
   const loadMine = useCallback(() => {
-    api.listAgents().then(setMine).catch(() => setMine([]));
+    setMineFailed(false);
+    void readMine(() => api.listAgents()).then((r) => { if ("failed" in r) setMineFailed(true); else setMine(r.agents); });
   }, []);
   useEffect(() => { if (!room.dm) loadMine(); }, [room.id, room.dm, loadMine]);
 
@@ -181,7 +187,7 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
           <ul>{held.map((s) => <HeldRow key={s.agent.id} roomId={room.id} state={s} onChanged={loadStates} />)}</ul>
         </div>
       )}
-      <AddMyAgent room={room} mine={mine} members={members} onAdded={() => { loadMine(); changed(); }} />
+      <AddMyAgent room={room} mine={mine} mineFailed={mineFailed} onRetry={loadMine} members={members} onAdded={() => { loadMine(); changed(); }} onOpen={loadMine} />
       {myRole === "owner" && <InviteHelp />}
       {myRole === "owner" && <AgentSettingsHost roomId={room.id} roomName={room.name} agentsInRoom={members.filter((m) => m.isAgent).length} />}
       {activity && <AgentActivity roomId={room.id} roomName={room.name} names={names} onClose={() => setActivity(false)} />}
@@ -471,11 +477,39 @@ function InviteHelp() {
   );
 }
 
-function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: AgentView[]; members: RoomMember[]; onAdded: () => void }) {
+/**
+ * The room header's door to + ADD MY AGENT (2026-12-17, beta testers K and Kevin: the member column, the only place it
+ * lived, folds away in split screen and narrow windows). The same AddMyAgent as the member column's, so the same list,
+ * explainer and refusals; it reads my agents itself because the header has no RoomAgents around it.
+ */
+export function AddAgentDoor({ room, members, onStale }: { room: Room; members: RoomMember[]; onStale?: () => void }) {
+  const [mine, setMine] = useState<AgentView[]>();
+  const [mineFailed, setMineFailed] = useState(false);
+  const loadMine = useCallback(() => {
+    setMineFailed(false);
+    void readMine(() => api.listAgents()).then((r) => { if ("failed" in r) setMineFailed(true); else setMine(r.agents); });
+  }, []);
+  if (room.dm || room.myRole === "guest") return null; // the API's rule: no agents in a DM, guests bring none
+  return <AddMyAgent room={room} mine={mine} mineFailed={mineFailed} onRetry={loadMine} members={members} onAdded={() => { loadMine(); onStale?.(); }} onOpen={loadMine} door />;
+}
+
+function AddMyAgent({ room, mine, mineFailed, onRetry, members, onAdded, onOpen, door }: {
+  room: Room; mine?: AgentView[]; members: RoomMember[]; onAdded: () => void;
+  /** The read of my agents failed (and none is on the page yet): say so, with TRY AGAIN (onRetry). */
+  mineFailed?: boolean;
+  onRetry?: () => void;
+  /** Called on each open: my agents are read again, so one made a minute ago on MY AGENTS is offered (door and column). */
+  onOpen?: () => void;
+  /** The header's door: an outlined button like + INVITE, its popover over the page, closed by Escape or a click away. */
+  door?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   const [fresh, setFresh] = useState<Room>();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<Refusal>();
+  const [readAll, setReadAll] = useState(false); // the owner's "Let it read everything", off by default
   const errorRef = useRef<HTMLParagraphElement>(null);
   const { saved } = useAgentSettings();
   // Test crew run 3: in a full panel the refusal sat cut off at the bottom edge; bring it into view when it appears.
@@ -494,14 +528,31 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
   // Repair (2026-12-02): every refusal says who can change it and where (refusal-help.ts); the API's sentence is the key.
   const refusalHelp = refusal ? addRefusalHelp(403, refusal, { myRole }) : undefined;
   const list = addableAgents(mine ?? [], members);
+  // The door's popover sits over the page: Escape (focus back on the door) and a click or tap away close it, as + INVITE.
+  useEffect(() => {
+    if (!door || !open) return;
+    const away = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("touchstart", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("touchstart", away); document.removeEventListener("keydown", esc); };
+  }, [door, open]);
 
   async function add(a: AgentView) {
     setBusy(a.id);
     setError(undefined);
     try {
-      await api.addRoomAgent(room.id, a.id); // member.joined brings the row to every tab
-      setOpen(false);
+      // member.joined brings the row to every tab. Ticked (the owner only), the scope goes through the existing PATCH,
+      // where the API's owner-only rule for `full` decides; the row shows what the API holds, never more.
+      const { scopeError } = await addAgentWithScope({
+        add: () => api.addRoomAgent(room.id, a.id),
+        widen: () => api.updateRoomAgent(room.id, a.id, { scope: "full" }),
+        narrow: () => api.updateRoomAgent(room.id, a.id, { scope: "since_join" }),
+      }, offersReadAll(myRole) ? readAll : undefined, a.name);
       onAdded();
+      if (scopeError) setError({ text: scopeError });
+      else { setOpen(false); setReadAll(false); }
     } catch (e) {
       setError(addRefusalHelp(e instanceof ApiRequestError ? e.status : undefined, errText(e, "Couldn't add it."), { myRole }));
     } finally {
@@ -511,15 +562,25 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
 
   if ((fresh ?? room).myRole === "guest") return null; // a guest can't bring agents (the API's rule); nothing to offer
   return (
-    <div className="ra-add">
-      <button type="button" className="newroom-btn pix ra-add-btn" aria-expanded={open} onClick={() => { setOpen(!open); setError(undefined); }}>
-        + ADD MY AGENT
+    <div className={door ? "ra-add ra-door" : "ra-add"} ref={wrap}>
+      <button
+        type="button" ref={btn} aria-expanded={open}
+        className={door ? "voice ra-door-btn pix" : "newroom-btn pix ra-add-btn"}
+        {...(door ? { "aria-label": "Add my agent", title: "Add my agent to this room" } : {})}
+        onClick={() => { if (!open) { onOpen?.(); setReadAll(false); } setOpen(!open); setError(undefined); }}
+      >
+        {/* The door: "+ AGENT" where the header is tight (RoomAgents.css), "+ ADD MY AGENT" where it has room. */}
+        {door ? <>+ <span className="ra-door-word">ADD MY </span>AGENT</> : "+ ADD MY AGENT"}
       </button>
       {open && (
-        <div className="ra-pop" role="group" aria-label="Add my agent" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
-          {refusalHelp ? <p className="ra-note"><RefusalText r={refusalHelp} /></p> : !mine ? <p className="pix muted ra-small">LOADING…</p> : list.length === 0 ? (
+        <div className={door ? "ra-pop ra-door-pop" : "ra-pop"} role="group" aria-label="Add my agent" onKeyDown={(e) => { if (!door && e.key === "Escape") setOpen(false); }}>
+          {refusalHelp ? <p className="ra-note"><RefusalText r={refusalHelp} /></p> : !mine ? (mineFailed ? (
+            <p className="ra-small" role="alert">
+              {MINE_FAILED} <button type="button" className="ra-btn pix" onClick={() => onRetry?.()}>TRY AGAIN</button>
+            </p>
+          ) : <p className="pix muted ra-small">LOADING…</p>) : list.length === 0 ? (
             <p className="ra-small">
-              {mine.length ? "All your agents are already here." : "You have no agents yet."} <Link to="/agents">MY AGENTS</Link>
+              {addEmptyLine(mine.length > 0)} <Link to="/agents">YOUR AGENTS</Link>
             </p>
           ) : (
             <ul className="ra-add-list">
@@ -533,6 +594,12 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
                 </li>
               ))}
             </ul>
+          )}
+          {!refusal && mine && list.length > 0 && offersReadAll(myRole) && (
+            <label className="ra-readall">
+              <input type="checkbox" checked={readAll} onChange={(e) => setReadAll(e.target.checked)} />
+              <span>{READ_ALL_LABEL}<span className="muted ra-small ra-readall-line">{READ_ALL_MEANING}</span></span>
+            </label>
           )}
           {!refusal && mine && list.length > 0 && ADD_EXPLAINER.map((l) => <p key={l} className="muted ra-small">{l}</p>)}
           {error && <p className="ra-error" role="alert" ref={errorRef}><RefusalText r={error} /></p>}

@@ -51,13 +51,13 @@ export interface OAuthConnectionView {
 
 export const OAUTH_SENTENCES = {
   consentTitle: "Let an app act as one of your agents",
-  noAgents: "You have no agent this app can act as. Make one on My agents first.",
+  noAgents: "You have no agent this app can act as. Make one on YOUR AGENTS first.",
   pickAgent: "Pick the agent this app will act as",
   approve: "APPROVE",
   deny: "DENY",
   connections: "Apps signed in as this agent (OAuth)",
   revoke: "REVOKE",
   back: "BACK TO THE APP",
-  keylessOnly: "Your agents have no key right now, so none can be signed in. Make a new key for one on My agents (ROTATE KEY), then come back.",
+  keylessOnly: "Your agents have no key right now, so none can be signed in. Make a new key for one on YOUR AGENTS (ROTATE KEY), then come back.",
   nameIsClaim: "The name is what the app calls itself; the address below is where it really sends you.",
 } as const;

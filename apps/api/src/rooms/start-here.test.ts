@@ -266,7 +266,7 @@ describe("before you joined: one line when an agent's scope hides what came earl
     expect(page.messages.map((m) => m.body)).toEqual(["after they joined"]);
     const joinedAt = (await mcpJson<{ rooms: RoomSummary[] }>(narrow.key, "list_rooms")).rooms.find((r) => r.id === s.roomId)!.myGrant!.joinedAt;
     expect(page.beforeYouJoined).toBe(
-      `2 messages in this room were posted before you joined (${joinedAt}); your read scope (since_join) hides them.`,
+      `2 messages in this room were posted before you joined (${joinedAt}); your read scope (since_join) hides them. Only the room's owner can let you read them.`,
     );
     expect(page.beforeYouJoined).not.toMatch(/two|three/); // a count, never the messages
     // Every page says it (REST too), not only the first.
@@ -280,7 +280,7 @@ describe("before you joined: one line when an agent's scope hides what came earl
     await sleep(5);
     const solo = await agentAt(app, t.o, t.roomId, { scope: "mentions" });
     expect((await mcpJson<MessagePage>(solo.key, "read_messages", { roomId: t.roomId })).beforeYouJoined)
-      .toMatch(/^1 message in this room was posted before you joined \(.+\); your read scope \(mentions\) hides it\.$/);
+      .toMatch(/^1 message in this room was posted before you joined \(.+\); your read scope \(mentions\) hides it\. Only the room's owner can let you read it\.$/);
     const empty = await scene();
     const fresh = await agentAt(app, empty.o, empty.roomId);
     expect(await mcpJson<MessagePage>(fresh.key, "read_messages", { roomId: empty.roomId })).not.toHaveProperty("beforeYouJoined");

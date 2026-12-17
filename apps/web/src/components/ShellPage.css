@@ -1,0 +1,15 @@
+/* What: the personal pages' centre inside HomePage's shell (ShellPage.tsx, UX walk card #34, 2026-12-17): the header
+   (.roomhead, as every spine page has) over a body that scrolls on its own, and the pages' old full-screen boxes
+   (.center-page, .agents-page) reset to sit in that body instead of filling the window.
+   Why: PROFILE, YOUR AGENTS and a Corner used to be lone pages 100vh tall; inside the shell the centre column holds them.
+   How to tell it works: e2e/shell-pages.mjs (five widths, no sideways scroll); e2e/profiles.mjs and agents.mjs.
+   What makes it stale: styles.css changing .center, .roomhead or .center-page, or Agents.css changing .agents-page. */
+.shell-page { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+.shell-head h1 { margin: 0; font-size: 12px; font-weight: 400; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+/* The pages' own frames, no longer the whole window: from the top, as tall as their content. */
+.shell-body.center-page, .shell-body .center-page { min-height: 0; place-items: start center; }
+.shell-body.agents-page { min-height: 0; }
+@media (max-width: 760px) {
+  .shell-head h1 { font-size: 10px; }
+}

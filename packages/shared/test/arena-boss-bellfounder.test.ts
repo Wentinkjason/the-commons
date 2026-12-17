@@ -59,6 +59,15 @@ const said = (s: ArenaState) => of(s, "say").map((e) => e.text);
 const hammers = (s: ArenaState) => of(s, "attack").filter((e) => e.action === "hammer").length;
 const kinds = (s: ArenaState) => s.boss!.marks.map((m) => m.kind);
 
+describe("his HP (the owner, 2026-12-17)", () => {
+  it("12 against one hero alone; a party still builds from 20, 8 for each hero more; no other boss has a solo number", () => {
+    const at = [[1, 1], [2, 2], [1, 2]] as const;
+    const hp = (n: number) => { const s = floor(Array<"knight">(n).fill("knight"), at.slice(0, n) as never, [11, 7]); return [him(s).hp, statsOf(him(s)).hp]; };
+    expect([hp(1), hp(2), hp(3)]).toEqual([[12, 12], [28, 28], [36, 36]]);
+    expect(Object.values(BOSS_RULES).filter((r) => r.soloHp !== undefined).map((r) => r.kind)).toEqual(["bellfounder"]);
+  });
+});
+
 describe("phase 1: the two notes", () => {
   it("the bands are the design's own lists: 23, 28, and 15 never marked", () => {
     expect([RIM.length, HALL.length, QUIET.length]).toEqual([23, 28, 15]);
@@ -166,7 +175,7 @@ describe("phase 2: the Bell cracks", () => {
 describe("phase 3: the Great Bell comes down", () => {
   it("the chain snaps at the start of his next turn: defence 15 (11 Ringing), speed 3, hammer 5, the second look", () => {
     const s = floor(["knight"], [[1, 1]], [11, 7], { phase: 2, hp: 400 });
-    him(s).hp = 7;
+    him(s).hp = 4; // phase 3 begins at 3 of his solo 12
     bossApi(s, die(10)).hurt(1);
     expect(of(s, "phase").map((e) => e.text)).toEqual(["The chain groans. The Bellfounder grips it."]);
     expect([def(s), BOSS_RULES.bellfounder.look(s, s.boss!)]).toEqual([13, "base"]);
@@ -280,7 +289,7 @@ describe("a phase crossed", () => {
   it("both in one blow: both said, the old mark lands, then straight to the helm and a Near note", () => {
     const s = floor(["knight"], [[10, 7]], [11, 7], { hp: 400 });
     turn(s, die(2));
-    bossApi(s, die(2)).hurt(15);
+    bossApi(s, die(2)).hurt(9);
     expect(of(s, "phase").map((e) => e.phase)).toEqual([2, 3]);
     turn(s, die(2));
     expect([kinds(s), s.boss!.phase]).toEqual([[], 1]);

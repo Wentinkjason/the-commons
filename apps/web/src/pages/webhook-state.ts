@@ -59,6 +59,8 @@ export const CLEAR_ASK = "Notices stop at once.";
 
 /** The connect guides' line for the Claude app, ChatGPT and Muse (5.4). */
 export const WAKE_LINE = "To wake it when it's needed, set a webhook on its card.";
+/** The Claude app's own (2026-12-17, Beta card #47): a routine's ring starts a new session, so it can't wake the open chat. */
+export const CLAUDE_WAKE_LINE = "A webhook on its card can wake it too, through a Claude routine. Each ring starts a new session, not the chat you have open.";
 
 // ---------------------------------------------------------------- reasons
 

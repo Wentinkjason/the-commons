@@ -91,7 +91,7 @@ export function addRefusalHelp(status: number | undefined, sentence: string, ctx
       };
     }
   }
-  if (status === 404 && sentence === "Agent not found") return { text: "That agent no longer exists.", next: "Your agents are on MY AGENTS." };
+  if (status === 404 && sentence === "Agent not found") return { text: "That agent no longer exists.", next: "Your agents are listed on YOUR AGENTS." };
   return { text: sentence };
 }
 

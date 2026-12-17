@@ -142,7 +142,7 @@ async function spineIsWorkAlone(page, what) {
 async function meMenuItems(page) {
   await openMeMenu(page);
   const items = await page.$$eval(".me-menu .me-menu-item", (els) => els.map((e) => e.textContent.trim()));
-  if (items.join("|") !== "PROFILE|MY AGENTS|SIGN OUT") throw new Error(`me menu holds ${JSON.stringify(items)}`);
+  if (items.join("|") !== "PROFILE|YOUR AGENTS|SIGN OUT") throw new Error(`me menu holds ${JSON.stringify(items)}`);
   const all = await page.$eval(".me-menu", (m) => m.textContent);
   if (/IDEA INBOX|PIXEL PAD/.test(all)) throw new Error("the me menu offers a page that isn't built");
   return items;
@@ -337,7 +337,7 @@ async function realFlow(base) {
   await meMenuItem(A.page, "agents");
   await A.page.waitForFunction(() => location.pathname === "/agents");
   await A.page.waitForFunction(() => document.body.textContent.includes("No agents yet."), { timeout: T });
-  log(`3: the me menu holds ${items.join(", ")} and nothing else; Escape closed it with focus back on the avatar; PROFILE opened /profile and MY AGENTS /agents`);
+  log(`3: the me menu holds ${items.join(", ")} and nothing else; Escape closed it with focus back on the avatar; PROFILE opened /profile and YOUR AGENTS /agents`);
 
   // 4. Five widths.
   await gotoReady(A.page, `${base}/r/${roomId}`);
@@ -390,7 +390,7 @@ async function mockFlow() {
   await gotoReady(M.page, `${mbase}/`);
   await openMeMenu(M.page);
   await M.page.screenshot({ path: join(outDir, "spaces-mock-390.png") });
-  log(`6 (mock): the spine holds the live spaces ${LIVE.join(", ")} (${work.name}); the me menu's MY AGENTS opened /agents; /workspace lists ${listed.length} rooms; room and /workspace fit at ${WIDTHS.join(", ")} px`);
+  log(`6 (mock): the spine holds the live spaces ${LIVE.join(", ")} (${work.name}); the me menu's YOUR AGENTS opened /agents; /workspace lists ${listed.length} rooms; room and /workspace fit at ${WIDTHS.join(", ")} px`);
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
 }
 

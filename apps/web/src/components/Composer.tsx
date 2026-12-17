@@ -28,12 +28,22 @@
 // (localStorage `commons.draft.<user>.<room>`, written 300 ms after a change and on pagehide), no longer
 // composer-draft.ts's sessionStorage.
 // TABLETOP-SPEC T1b (2026-12-03): `/roll` and the dice sheet, all in composer-dice.tsx (onRoll; nothing without it).
+// Beta card #32 (2026-12-17, the owner's design): a box beside each name in the @ list. A click on the box, a tap on it
+// or Shift+Enter on the lit name ticks it; ticks stay while the query is typed to filter; Enter, Tab or a click on a
+// name then adds that name AND every ticked one ("@Ana @Bo @Cy "), each a pick by id (mention-picks.ts insertMany),
+// and ADD n adds just the ticked. With nothing ticked every pick works exactly as before. Esc closes and drops the
+// ticks. A name already mentioned shows ticked and is never added twice; at MAX_MENTIONS the boxes stop and say so.
+// For a screen reader the list is a listbox whose options carry aria-checked, the lit one aria-selected and named by
+// the box's aria-activedescendant; the footer line is a polite status.
 import { PICTURES_SOON, type MentionRef, type MessageView, type RoomMember } from "@commons/shared";
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { AgentMentionHint } from "./AgentMentionHint"; // test crew run 3: an agent named by hand won't hear it
-import { clampPick, insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
+import {
+  MENTION_CAP_WORDS, alreadyMentioned, clampPick, insertMany, insertMention as insertAt, isTicked, matchMembers, mentionKey, mentionQuery,
+  mentionsToSend, remember, roomLeft, toggleTick, track, type Picked, type Ticked,
+} from "./mention-picks";
 import { putBack, sendQueue, type Outgoing } from "./composer-sends";
 import { isPicked } from "./composer-draft";
 import { hasPicture, pastedPicture, pictureHandlers } from "./composer-pictures";
@@ -99,6 +109,13 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string>();
   const [picked, setPicked] = useState<Picked[]>(initial.picked);
+  const [tickedNames, setTicks] = useState<Ticked[]>([]); // card #32: names ticked in the @ list, not yet added
+  // One who left the room while the list was open is ticked no more: their id would not be sent (cold review, 2026-12-17).
+  const ticks = useMemo(() => tickedNames.filter((t) => members.some((m) => m.type === t.type && m.id === t.id)), [tickedNames, members]);
+  const [capNote, setCapNote] = useState<string>();
+  // Names an add left out at the cap: said under the box, since the list closes on the add (cleared by the next edit).
+  const [cutNote, setCutNote] = useState<string>();
+  const listId = useId();
   const [pictureNote, setPictureNote] = useState(false); // F0
   const pictures = useMemo(() => pictureHandlers(() => setPictureNote(true)), []);
   // F1f part 2: files on for this room (the config answered enabled), the tray's tiles, and the pictures of messages
@@ -209,6 +226,17 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const matches = useMemo(() => (mq ? matchMembers(members, mq.q) : []), [mq?.q, members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setPick(0); }, [mq?.q]);
+  // Card #32: ticks live only while the list is open (typing to filter keeps it open); closed, they are dropped.
+  const open = matches.length > 0;
+  useEffect(() => { if (!mq) { setTicks([]); setCapNote(undefined); } }, [!mq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mentioned = useMemo(() => (open ? alreadyMentioned(text, picked, members) : new Set<string>()), [open, text, picked, members]);
+  const left = roomLeft(mentioned.size, ticks.length);
+  function tick(m: RoomMember) {
+    if (mentioned.has(mentionKey(m))) return; // already in the message: shown ticked, never added twice
+    if (!isTicked(ticks, m) && left <= 0) { setCapNote(MENTION_CAP_WORDS); return; }
+    setCapNote(undefined);
+    setTicks((t) => toggleTick(t, m));
+  }
   // Outside review 2026-12-02, M24: the list can shrink under the pick with the query unchanged (someone left the room
   // while the popup was open), so the pick is read clamped to it: Enter takes the last one there, never `undefined`.
   const at = clampPick(pick, matches.length);
@@ -228,8 +256,25 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
     onRolled: (rolled) => { if (box.current.text === rolled) { setText(""); setCaret(0); setPicked([]); } },
   });
 
+  /** Card #32: add the ticked names (and `also`, the name picked, if any) in one go, each a pick by id. */
+  function addTicked(also?: RoomMember) {
+    if (!mq) return;
+    const add = also && !isTicked(ticks, also) ? [...ticks, also] : ticks;
+    const next = insertMany(text, caret, mq, add, picked, members);
+    setPicked(next.picked);
+    setText(next.text);
+    setTicks([]);
+    setCapNote(undefined);
+    setCutNote(next.cut ? `${MENTION_CAP_WORDS} ${next.cut === 1 ? "One name was" : `${next.cut} names were`} left out.` : undefined);
+    requestAnimationFrame(() => {
+      ref.current?.setSelectionRange(next.caret, next.caret);
+      setCaret(next.caret);
+    });
+  }
+
   function insertMention(m: RoomMember) {
     if (!mq) return;
+    if (ticks.length) { addTicked(m); return; }
     const next = insertAt(text, caret, mq, m);
     const start = mq.start;
     setPicked((p) => remember(track(p, text, next.text, next.caret), m, start));
@@ -250,6 +295,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
     if (body.length > MAX) { setError(`Messages max out at ${MAX} characters.`); return; }
     setError(undefined);
     setPictureNote(false);
+    setCutNote(undefined);
     setAttachNotice(undefined);
     const mentions = mentionsToSend(text, picked, members); // the untrimmed text: the picks' offsets are into it
     if (ids.length) setInFlight((s) => new Set([...s, ...ids]));
@@ -267,8 +313,10 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
     if (matches.length > 0) {
       if (e.key === "ArrowDown") { e.preventDefault(); setPick((at + 1) % matches.length); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setPick((at - 1 + matches.length) % matches.length); return; }
+      // Card #32: Shift+Enter ticks or unticks the lit name (Enter alone picks it, as always).
+      if (e.key === "Enter" && e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); tick(matches[at]); return; }
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(matches[at]); return; }
-      if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return; }
+      if (e.key === "Escape") { e.preventDefault(); setDismissed(true); setTicks([]); return; }
     }
     // Floating chat (2026-12-04): this Escape is taken (preventDefault), so the floating chat doesn't also shrink on it.
     if (e.key === "Escape" && replyTo) { e.preventDefault(); cancelReply(); return; }
@@ -281,23 +329,55 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const narrowScreen = () => typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
   return (
     <div className="composer-wrap">
-      {matches.length > 0 && (
-        <ul className="mentions" role="listbox" aria-label="Mention someone">
-          {matches.map((m, i) => (
-            <li
-              key={`${m.type}:${m.id}`}
-              role="option"
-              aria-selected={i === at}
-              className={i === at ? "on" : ""}
-              onMouseDown={(e) => { e.preventDefault(); insertMention(m); }}
-              onMouseEnter={() => setPick(i)}
-            >
-              <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={22} />
-              <span>{m.name}</span>
-              {m.isAgent && <AgentBadge who={m} focusable={false} />}
-            </li>
-          ))}
-        </ul>
+      {open && (
+        <div className="mentions">
+          <ul className="mentions-list" id={listId} role="listbox" aria-label="Mention someone">
+            {matches.map((m, i) => {
+              const k = mentionKey(m);
+              const already = mentioned.has(k);
+              const on = already || isTicked(ticks, m);
+              const full = !on && left <= 0;
+              return (
+                <li
+                  key={k}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === at}
+                  aria-checked={on}
+                  className={`${i === at ? "on" : ""}${on ? " ticked" : ""}`.trim() || undefined}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    // Card #32: the box ticks; the rest of the row picks, as always.
+                    if ((e.target as HTMLElement).closest(".mention-tick")) tick(m);
+                    else insertMention(m);
+                  }}
+                  onMouseEnter={() => setPick(i)}
+                >
+                  <span className={`mention-tick${on ? " is-on" : ""}${already || full ? " is-off" : ""}`} aria-hidden="true"
+                    title={already ? "Already in this message" : full ? MENTION_CAP_WORDS : on ? "Untick" : "Tick to add with others"}>
+                    <span className="mention-box">{on ? "\u2713" : ""}</span>
+                  </span>
+                  <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={22} />
+                  <span className="mention-name">{m.name}</span>
+                  {m.isAgent && <AgentBadge who={m} focusable={false} />}
+                  {already && <span className="mention-already muted small">in message</span>}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mentions-foot">
+            <span className="mentions-status small" role="status">
+              {capNote ?? (ticks.length
+                ? `${ticks.length} ticked: ${ticks.map((t) => t.name).join(", ")}.`
+                : touch ? "Tick the boxes to add several at once." : "Tick boxes, or Shift+Enter, to add several at once.")}
+            </span>
+            {ticks.length > 0 && (
+              <button type="button" className="btn pix mentions-add" onMouseDown={(e) => e.preventDefault()} onClick={() => addTicked()}>
+                ADD {ticks.length}
+              </button>
+            )}
+          </div>
+        </div>
       )}
       <div className="compose" onPaste={onPaste} onDrop={onDrop} data-tour="room.composer" data-tour-name={label} /* the first-time tour (2026-12-05) */>
         {replyTo && (
@@ -333,11 +413,15 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
               setCaret(e.target.selectionStart);
               setDismissed(false);
               setPictureNote(false);
+              setCutNote(undefined);
               const now = Date.now();
               if (e.target.value && now - lastTyping.current > 3000) { lastTyping.current = now; onTyping(); }
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open ? `${listId}-${at}` : undefined}
+            aria-autocomplete="list"
           />
           {dice.rowButton}
           <button type="button" className="send pix" onClick={send} disabled={!sendRule.live}>
@@ -349,6 +433,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             agent pages' crew; e2e/agents-in-rooms.mjs reads it). The pages crew's typedAgents() stays in
             mention-picks.ts with its tests, not drawn here, so the line is never said twice. */}
         <AgentMentionHint text={text} picked={picked} members={members} />
+        {cutNote && <div className="compose-note compose-cap" role="status">{cutNote}</div>}
         {pictureNote && <PicturesSoon />}
         {dice.hint}
         {pending > 0 && <div className="compose-sending muted" role="status">Sending{pending > 1 ? ` ${pending} messages` : ""}…</div>}
