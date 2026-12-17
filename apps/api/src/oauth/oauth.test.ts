@@ -219,13 +219,20 @@ describe("metadata and /mcp's challenge", () => {
 // ---------------------------------------------------------------- registration
 
 describe("dynamic client registration (RFC 7591)", () => {
+  it("takes the six return addresses in the Gemini app guide (2026-12-17: five was the most, and Gemini was refused)", async () => {
+    const six = ["", "-sandbox", "-test"].flatMap((h) => ["r", "a"].map((k) => `https://oauth-redirect${h}.googleusercontent.com/${k}/user_bound_custom-mcp-123456789012345678901-koinon_place`));
+    const ok = await register(six, app, "203.0.113.77");
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().redirect_uris).toEqual(six);
+  });
+
   it("public clients with https redirect URIs; http, fragments, junk and too many are refused", async () => {
     const ok = await register(["https://a.example/cb", "https://a.example/cb2"]);
     expect(ok.statusCode).toBe(201);
     expect(ok.json()).toMatchObject({ token_endpoint_auth_method: "none", redirect_uris: ["https://a.example/cb", "https://a.example/cb2"] });
     expect(ok.json().client_secret).toBeUndefined();
     for (const bad of [["http://a.example/cb"], ["https://a.example/cb#frag"], ["javascript:alert(1)"], ["app://cb"], [], "x", [1],
-      Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`)]) {
+      Array.from({ length: 13 }, (_, i) => `https://a.example/${i}`)]) {
       const res = await register(bad);
       expect(res.statusCode, JSON.stringify(bad)).toBe(400);
       expect(res.json().error).toMatch(/^invalid_/);

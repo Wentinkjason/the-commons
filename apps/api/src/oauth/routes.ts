@@ -103,6 +103,19 @@ function parseForm(text: string): Record<string, string> | Error {
   return out;
 }
 
+/** A refused registration's shape for the log: how many return addresses, their hosts, the longest, what it asked for. */
+export function registrationShape(req: Pick<FastifyRequest, "body" | "routeOptions">): Record<string, unknown> {
+  if (!req.routeOptions.url?.endsWith("/oauth/register")) return {};
+  const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.filter((u): u is string => typeof u === "string") : [];
+  const host = (u: string) => { try { return new URL(u).host.slice(0, 100); } catch { return "(not a URL)"; } };
+  const short = (v: unknown) => (v === undefined ? undefined : JSON.stringify(v).slice(0, 120));
+  return {
+    redirectUris: uris.length, longest: Math.max(0, ...uris.map((u) => u.length)), hosts: [...new Set(uris.map(host))].slice(0, 6),
+    grantTypes: short(b.grant_types), responseTypes: short(b.response_types), authMethod: short(b.token_endpoint_auth_method),
+  };
+}
+
 /** The app-wide half: /mcp's 401 names the protected resource metadata (MCP authorization, RFC 9728 5.1). */
 async function challenge(app: FastifyInstance, opts: { publicOrigin?: string }) {
   app.addHook("onSend", async (req, reply, payload) => {
@@ -135,7 +148,12 @@ export async function mcpOAuthPlugin(app: FastifyInstance, opts: { ctx: Ctx; pub
     else done(null, parsed);
   });
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof OAuthError) return sendOAuthError(reply, err);
+    if (err instanceof OAuthError) {
+      // Why a client was turned away, in our own words, with the shape of a registration and never a code, token or whole
+      // URI (2026-12-17: Gemini's 400 left nothing to read but "400").
+      req.log.warn({ oauthError: err.code, why: err.description, ...registrationShape(req) }, "OAuth request refused");
+      return sendOAuthError(reply, err);
+    }
     throw err; // the app's one error handler (core/edge.ts)
   });
 

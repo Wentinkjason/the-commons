@@ -34,7 +34,11 @@ export const GRANT_TOUCH_MS = 60_000;
 
 /** Registration limits (RFC 7591 lets the server refuse what it won't keep). */
 export const REGISTRATIONS_PER_HOUR = 10;
-export const REDIRECT_URIS_MAX = 5;
+/**
+ * Google's guide for the Gemini app lists six return addresses to allow (production, sandbox and test, each at /r/ and /a/:
+ * developers.google.com/connected-apps/mcp/oauth), and with 5 here Gemini's registration was refused (2026-12-17).
+ */
+export const REDIRECT_URIS_MAX = 12;
 export const REDIRECT_URI_MAX = 512;
 export const CLIENT_NAME_MAX = 100;
 /** Registered clients kept at once, site-wide; past it registration is 503 until the sweep removes unused ones. */
