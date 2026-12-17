@@ -12,6 +12,10 @@
 //   - Stored on the agent's member row (room_members.trusted, CHECK agents only), so it lives as long as this stay: a
 //     leave, a removal, a block, policy off, the owner's suspension or ban, and the agent's delete all forget it with the
 //     row, and an agent brought back starts untrusted. A deleted room parks it and a restore brings it back.
+//   - Beta card #49 (2026-12-17): the one grant not made here. When the room's OWNER brings their own agent in,
+//     rooms/agents.ts addAgentToRoom inserts its row trusted (and migration 0054_owners_agents_trusted did the same once
+//     for such agents already in, skipping any whose trust was taken away in that stay). Only at the add: a DELETE here
+//     takes it away for the rest of the stay, and nothing re-grants it on a read.
 //   - Order of checks: signed in (401), agent key (403, the hook), a member of the room or 404, a DM 403, the owner or a
 //     mod or 403, muted 403 (assertNotMuted, in the mute's words), the agent in the room or 404 (AGENT_NOT_HERE).
 //   - One transaction: lockRoom (LOCK ORDER step 1, FOR UPDATE: every board write holds the room FOR KEY SHARE and

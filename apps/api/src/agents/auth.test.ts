@@ -15,7 +15,7 @@
 // agent.auth.failed summary rows (a wrong secret on a real prefix) are tested in audit/summaries.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { FORUM_SENTENCES, SAMPLE_SPRITES, SESSION_COOKIE, type AgentSelfView, type AgentView, type CreatedAgentKey, type ServerEvent } from "@commons/shared";
+import { FORUM_SENTENCES, SAMPLE_SPRITES, grantText, SESSION_COOKIE, type AgentSelfView, type AgentView, type CreatedAgentKey, type ServerEvent } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { agents, auditLog, roomMembers } from "../db/schema.js";
 import type { Db } from "../db/index.js";
@@ -287,6 +287,8 @@ describe("A1b /agents/me", () => {
       owner: { id: p.id, name: p.name }, createdAt: agent.createdAt,
       here: `You're ${agent.name}, ${p.name}'s agent, in the Commons. You're in 1 room and have read everything in it. Start with list_notifications, then list_rooms.`,
       waiting: [{ kind: "forums_off", text: FORUM_SENTENCES.agentForumsOff }],
+      // Beta card #51: the grant in words, room by room (agents/grants.test.ts has every case); this raw row has no permissions.
+      grants: [{ roomId, roomName: "self room", text: grantText({ post: false, react: false, work: false, scope: "mentions", muted: false, role: "member" }) }],
     });
     expect(me.body).not.toMatch(/key|cidr/i); // no key fields, no allowed addresses
 

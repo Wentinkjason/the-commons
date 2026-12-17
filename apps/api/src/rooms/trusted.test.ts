@@ -452,3 +452,56 @@ describe("P1 review card #11", () => {
     ok(await bearer(bot.key, "POST", `columns/${added.id}/move`, { before: theirs.columns[0].id }));
   });
 });
+
+// Beta card #49 (2026-12-17): "An owner's own agents start trusted in rooms the owner makes." rooms/agents.ts sets
+// `trusted` at the add when the person bringing the agent in holds the room's owner role; migration
+// 0054_owners_agents_trusted brings the agents already sitting in such rooms level (db/owners-agents-trusted-migration.test.ts).
+describe("Beta card #49: the room owner's own agent starts trusted", () => {
+  it("(a) the owner's own agent, added to the owner's room, is trusted at once: visible on its row and its grant, and it makes a board", async () => {
+    const { o, b, roomId } = await cast();
+    const mine = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Owner Bot") }), 201);
+    const added = ok<RoomMember>(await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id }), 201);
+    expect(added).toMatchObject({ type: "agent", id: mine.agent.id, agent: { trusted: true } });
+    for (const p of [o, b]) expect((await agentRow(p, roomId, mine.agent.id)).agent?.trusted, p.name).toBe(true);
+    const asAgent = ok<RoomSummary[]>(await bearer(mine.key, "GET", "rooms")).find((r) => r.id === roomId)!;
+    expect(asAgent.myGrant).toMatchObject({ trusted: true });
+    ok(await bearer(mine.key, "POST", `rooms/${roomId}/boards`, { name: "the owner's agent's board" }), 201);
+    nextMinute();
+  });
+
+  it("(b) another member's agent, and a mod's own agent, in that same room start untrusted and are refused", async () => {
+    const { o, m, roomId, bot, agentId } = await cast();
+    expect((await agentRow(o, roomId, agentId)).agent?.trusted).toBeUndefined();
+    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "not mine to make" }), 403, NOT_TRUSTED);
+    const modBot = ok<CreatedAgentKey>(await m.req("POST", "agents", { name: unique("Mod Bot") }), 201);
+    ok(await m.req("POST", `rooms/${roomId}/agents`, { agentId: modBot.agent.id }), 201);
+    expect((await agentRow(o, roomId, modBot.agent.id)).agent?.trusted).toBeUndefined();
+    refused(await bearer(modBot.key, "POST", `rooms/${roomId}/boards`, { name: "nor mine" }), 403, NOT_TRUSTED);
+    // The owner's agent in a room someone ELSE owns starts untrusted too (the owner is a member there, not its owner).
+    const elsewhere = await roomWith(m, [o], unique("mod's room"));
+    const ownerBot = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Visiting Bot") }), 201);
+    ok(await o.req("POST", `rooms/${elsewhere}/agents`, { agentId: ownerBot.agent.id }), 201);
+    expect((await agentRow(m, elsewhere, ownerBot.agent.id)).agent?.trusted).toBeUndefined();
+  });
+
+  it("(c) the owner takes it away and it stays away: every later read, the agent's own calls, and a repeat of the add", async () => {
+    const { o, roomId } = await cast();
+    const mine = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Owner Bot") }), 201);
+    ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id }), 201);
+    expect((await agentRow(o, roomId, mine.agent.id)).agent?.trusted).toBe(true);
+    expect(ok<RoomMember>(await untrust(o, roomId, mine.agent.id)).agent?.trusted).toBeUndefined();
+    expect(await auditRows(`agent:${mine.agent.id}`)).toContainEqual({ action: "room.agent.untrust", actor: `user:${o.id}` });
+    for (let i = 0; i < 2; i++) {
+      expect((await agentRow(o, roomId, mine.agent.id)).agent?.trusted).toBeUndefined();
+      const grant = ok<RoomSummary[]>(await bearer(mine.key, "GET", "rooms")).find((r) => r.id === roomId)!;
+      expect(grant.myGrant?.trusted).toBeFalsy();
+      refused(await bearer(mine.key, "POST", `rooms/${roomId}/boards`, { name: "after the owner said no" }), 403, NOT_TRUSTED);
+      expect(await mcpCall(app, mine.key, "create_board", { roomId, name: "by tool" })).toMatchObject({ isError: true, text: `403: ${NOT_TRUSTED}` });
+    }
+    // Adding it again while it is here writes nothing (200, the same row): no fresh grant.
+    ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id }), 200);
+    const [row] = await db.select().from(roomMembers)
+      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, mine.agent.id)));
+    expect(row.trusted).toBe(false);
+  });
+});

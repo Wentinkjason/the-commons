@@ -1,0 +1,50 @@
+// What: Beta card #50's grid (src/arena-map-grid.ts): every map's real hexes, labelled column,row and axial q,r with a
+// correct conversion, spawns where maps.ts puts them, blocked tiles marked, and the text a doc gets carrying them all.
+import { describe, expect, it } from "vitest";
+import {
+  ARENA_MAPS, ARENA_MAP_KEYS, TILE_CHAR, arenaMapGrid, axialToOffset, offsetToAxial, tileAt,
+} from "../src/index.js";
+
+describe("arena map grid (Beta card #50)", () => {
+  it("the Flooded Hall: 11 by 9, 99 hexes, both labels on every hex, spawns where maps.ts puts them", () => {
+    const g = arenaMapGrid("flooded-hall");
+    expect([g.columns, g.rows, g.hexes.length]).toEqual([11, 9, 99]);
+    // Hero 1 at column,row 1,3 is axial 0,3 (q = 1 - floor(3/2)); monster 1 at 8,2 is axial 7,2.
+    expect(g.hexes.find((h) => h.spawn === "H1")).toMatchObject({ col: 1, row: 3, q: 0, r: 3, tile: "floor" });
+    expect(g.hexes.find((h) => h.spawn === "M1")).toMatchObject({ col: 8, row: 2, q: 7, r: 2 });
+    expect(g.hexes.find((h) => h.col === 5 && h.row === 3)).toMatchObject({ q: 4, r: 3, tile: "pit", blocked: true });
+    expect(g.text).toContain("[1,3   0,3   . H1]");
+    expect(g.text).toContain("[5,3   4,3   o   ]");
+  });
+
+  it("the Cairn Field: 13 by 9, 117 hexes; a hero spawns on the west door", () => {
+    const g = arenaMapGrid("cairn-field");
+    expect([g.columns, g.rows, g.hexes.length]).toEqual([13, 9, 117]);
+    expect(g.hexes.find((h) => h.spawn === "H1")).toMatchObject({ col: 0, row: 4, q: -2, r: 4, tile: "door", blocked: false });
+    expect(g.text).toContain("- H1: col,row 0,4 = axial q,r -2,4");
+  });
+
+  for (const key of ARENA_MAP_KEYS) {
+    it(`${key}: every hex labelled both ways, converting correctly, tile and spawns from maps.ts`, () => {
+      const map = ARENA_MAPS[key];
+      const g = arenaMapGrid(key);
+      expect(g.hexes).toHaveLength(map.rows.length * map.rows[0].length);
+      for (const h of g.hexes) {
+        expect(offsetToAxial(h.col, h.row)).toEqual({ q: h.q, r: h.r });
+        expect(axialToOffset({ q: h.q, r: h.r })).toEqual({ col: h.col, row: h.row });
+        expect(h.q).toBe(h.col - Math.floor(h.row / 2));
+        expect(h.r).toBe(h.row);
+        expect(TILE_CHAR[h.tile]).toBe(map.rows[h.row][h.col]);
+        expect(tileAt(map, h)).toBe(h.tile);
+        expect(h.blocked).toBe(h.tile === "wall" || h.tile === "pit");
+        expect(g.text).toContain(`[${`${h.col},${h.row}`.padEnd(5)} ${`${h.q},${h.r}`.padEnd(5)} ${TILE_CHAR[h.tile]} `);
+      }
+      const spawned = g.hexes.filter((h) => h.spawn);
+      expect(spawned).toHaveLength(map.heroSpawns.length + map.monsterSpawns.length);
+      map.heroSpawns.forEach((s, i) => expect(g.hexes.find((h) => h.spawn === `H${i + 1}`)).toMatchObject(s));
+      map.monsterSpawns.forEach((s, i) => expect(g.hexes.find((h) => h.spawn === `M${i + 1}`)).toMatchObject(s));
+      expect(g.text).toContain(map.name);
+      expect(g.text).toContain("q = col - floor(row / 2)");
+    });
+  }
+});

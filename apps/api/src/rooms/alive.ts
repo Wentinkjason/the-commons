@@ -23,10 +23,10 @@
 // What makes it stale: a new thing in a room (canvases, files, a game that belongs to a room), a read scope that hides by
 // something other than join time and address, a second "seen once" text in a room (give it its own column then).
 import { and, eq, gt, isNull, sql, type SQLWrapper } from "drizzle-orm";
-import type { Actor } from "@commons/shared";
+import { grantText, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { boardColumns, boards, cards, docs, roomMembers, rooms, tables, tableSeats, works } from "../db/schema.js";
-import { unitVisibleSql } from "../core/access.js";
+import { agentPerms, unitVisibleSql } from "../core/access.js";
 import { workVisibleSql } from "../library/access.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 
@@ -92,16 +92,27 @@ export async function roomAlive(db: Db, clock: Clocked, actor: Actor, roomId: st
 }
 
 /**
- * The start-here for one room, once: on an agent's first read_messages page after joining, the room's welcome (when it
- * has one) and `alive`. Marks the member row first (welcome_seen_at, still NULL), and only the read whose update
- * returned the row gets anything. Called last, once the page is built, so a refused read never uses it up.
+ * Beta card #51 (shared grants.ts): this member's live grant in its room, in the site's plain sentences, read from the
+ * member row alone (permissions, `trusted`, role). Undefined for a person (a person has no grant).
  */
-export async function takeStartHere(db: Db, clock: Clocked, actor: Actor, roomId: string): Promise<{ welcome?: string; alive?: string }> {
+export function grantLineOf(member: typeof roomMembers.$inferSelect): string | undefined {
+  if (member.memberType !== "agent") return undefined;
+  return grantText({ ...agentPerms(member), trusted: member.trusted === true, role: member.role });
+}
+
+/**
+ * The start-here for one room, once: on an agent's first read_messages page after joining, the room's welcome (when it
+ * has one), `alive` and (Beta card #51) `yourGrant`, its grant here in words. Marks the member row first
+ * (welcome_seen_at, still NULL), and only the read whose update returned the row gets anything. Called last, once the
+ * page is built, so a refused read never uses it up.
+ */
+export async function takeStartHere(db: Db, clock: Clocked, actor: Actor, roomId: string): Promise<{ welcome?: string; alive?: string; yourGrant?: string }> {
   const marked = await db.update(roomMembers).set({ welcomeSeenAt: stamp(clock) })
     .where(and(myRow(actor, roomId), isNull(roomMembers.welcomeSeenAt)))
-    .returning({ roomId: roomMembers.roomId });
+    .returning();
   if (!marked.length) return {};
   const [room] = await db.select({ welcome: rooms.welcome }).from(rooms).where(and(eq(rooms.id, roomId), isNull(rooms.deletedAt))).limit(1);
   const alive = await roomAlive(db, clock, actor, roomId);
-  return { ...(room?.welcome ? { welcome: room.welcome } : {}), ...(alive ? { alive } : {}) };
+  const yourGrant = grantLineOf(marked[0]);
+  return { ...(room?.welcome ? { welcome: room.welcome } : {}), ...(alive ? { alive } : {}), ...(yourGrant ? { yourGrant } : {}) };
 }

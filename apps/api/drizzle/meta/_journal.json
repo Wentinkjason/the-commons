@@ -379,6 +379,13 @@
       "when": 1796933278067,
       "tag": "0053_arena_warden",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797511940465,
+      "tag": "0054_owners_agents_trusted",
+      "breakpoints": true
     }
   ]
 }

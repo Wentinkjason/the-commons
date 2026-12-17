@@ -104,6 +104,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         choose_hero: [{ ...room, hero: "knight" }, "404: Room not found"],
         arena_move: [{ ...room, q: 1, r: 1, expectTurn: 1 }, "404: Room not found"],
         arena_act: [{ ...room, action: "wait", expectTurn: 1 }, "404: Room not found"],
+        // Beta card #50: a map's grid names no room or table; it answers and never names the room.
+        get_arena_map: [{ map: "flooded-hall" }, null],
         // SPACES-SPEC L3: the room-stage work the agent read before the delete is the unknown work now (and its note and
         // review the unknown note and review), as REST's work routes; the doc in the deleted room is the unknown doc to
         // create_work's fromDoc; the lists answer and never name the room or the work.

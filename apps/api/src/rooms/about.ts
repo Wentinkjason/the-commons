@@ -44,7 +44,7 @@ import { agentPerms, assertNotMuted, unitVisibleSql, visibleSql } from "../core/
 import { refuseText } from "../core/text.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import { isDm } from "./agents.js";
-import { roomAlive } from "./alive.js";
+import { grantLineOf, roomAlive } from "./alive.js";
 import { getRoom, ROOM_DESCRIPTION_LONG } from "./service.js";
 import { refuseUnknownKeys } from "./routes.js";
 
@@ -76,14 +76,16 @@ export async function takeWelcomes(db: Db, clock: Clocked, actor: Actor, roomIds
   if (!waiting.length) return [];
   const marked = await db.update(roomMembers).set({ welcomeSeenAt: stamp(clock) })
     .where(and(mine, inArray(roomMembers.roomId, waiting.map((w) => w.roomId)), isNull(roomMembers.welcomeSeenAt)))
-    .returning({ roomId: roomMembers.roomId });
-  const got = new Set(marked.map((m) => m.roomId));
+    .returning();
+  const got = new Map(marked.map((m) => [m.roomId, m]));
   const out: WaitWelcome[] = [];
   for (const w of waiting) {
-    if (!got.has(w.roomId) || !w.welcome) continue;
+    const row = got.get(w.roomId);
+    if (!row || !w.welcome) continue;
     // The agent welcome W1 (2026-12-05, rooms/alive.ts): what is going on in the room rides with its welcome, once.
     const alive = await roomAlive(db, clock, actor, w.roomId);
-    out.push({ roomId: w.roomId, roomName: w.roomName, welcome: w.welcome, ...(alive ? { alive } : {}) });
+    const yourGrant = grantLineOf(row); // Beta card #51: its grant here in words, with the welcome, once
+    out.push({ roomId: w.roomId, roomName: w.roomName, welcome: w.welcome, ...(alive ? { alive } : {}), ...(yourGrant ? { yourGrant } : {}) });
   }
   return out;
 }

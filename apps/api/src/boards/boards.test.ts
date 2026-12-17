@@ -355,6 +355,8 @@ describe("B2a: agents, ids, the person bucket", () => {
     const col = view.columns[0].id;
     for (const scope of ["mentions", "since_join", "full"] as const) {
       const bot = await agentIn(owners[scope], roomId, scope, o);
+      // Beta card #49 (2026-12-17): the room owner's own agent starts trusted; taken away here, so all three are untrusted.
+      if (owners[scope] === o) ok(await o.req("DELETE", `rooms/${roomId}/agents/${bot.agent.id}/trusted`));
       const list = ok<BoardSummary[]>(await bearer(bot.key, "GET", `rooms/${roomId}/boards`));
       const got = ok<BoardView>(await bearer(bot.key, "GET", `boards/${id}`));
       expect(list[0].name).toBe("Agent Board");

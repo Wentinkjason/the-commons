@@ -395,7 +395,7 @@ describe("a room's alive: once, with its welcome, of what the scope shows", () =
     const alive = "Going on here: 2 open cards on the board, a doc changed in the last day, a work shared here in the Library.";
     const waiter = await agentOf(o, [roomId], { scope: "full" });
     const head = await tool<WaitResult>(waiter.key, "wait_for_messages", {});
-    expect(head.welcomes).toEqual([{ roomId, roomName: expect.any(String), welcome: "Welcome in. Measurements on the board, questions in chat.", alive }]);
+    expect(head.welcomes).toEqual([{ roomId, roomName: expect.any(String), welcome: "Welcome in. Measurements on the board, questions in chat.", alive, yourGrant: expect.any(String) }]); // Beta card #51: agents/grants.test.ts
     const after = await read(waiter.key, roomId);
     expect(after).not.toHaveProperty("welcome");
     expect(after).not.toHaveProperty("alive");

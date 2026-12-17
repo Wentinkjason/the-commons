@@ -32,13 +32,14 @@
 //     LIMIT TABLE_SCAN; then assertCan "post" for each candidate (one sanctions read when its owner is a person).
 //   - forum_reply: notifications_agent_time (the agent's notifications, newest first), unread forum.reply only; LIMIT
 //     WAITING_MAX; then those threads by primary key.
+//   - grants (Beta card #51, 2026-12-17): room_members_member again, LIMIT WHOAMI_GRANTS_MAX (grantsOf).
 // How to tell it works: agents/arrival.test.ts (here, every kind, the forums door, the scope exclusions, the cap).
 // What makes it stale: a new space an agent can be asked into (give it a kind), a change to who may answer a challenge,
 // sit at a table, review or read the forums (the gates above must follow), W2's tool sentences.
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
-  FORUM_SENTENCES, GAMES_LIMITS, TABLE_LIMITS, WAITING_MAX, forumAccessAllows,
-  type Actor, type AgentWhoami, type WaitingItem, type WaitingKind, type YourTurnGame,
+  FORUM_SENTENCES, GAMES_LIMITS, TABLE_LIMITS, WAITING_MAX, WHOAMI_GRANTS_MAX, forumAccessAllows,
+  type Actor, type AgentWhoami, type RoomGrantLine, type WaitingItem, type WaitingKind, type YourTurnGame,
 } from "@commons/shared";
 import { agents, forumThreads, matches, matchSeats, notifications, roomMembers, rooms, tables, tableSeats, userBlocks, workReviewRequests, works } from "../db/schema.js";
 import type { Ctx } from "../core/common.js";
@@ -47,6 +48,7 @@ import { nowOf } from "../core/clock.js";
 import { agentPerms, assertCan } from "../core/access.js";
 import { HttpError } from "../errors.js";
 import { unreadSql } from "../rooms/service.js";
+import { grantLineOf } from "../rooms/alive.js";
 import { workVisibleSql } from "../library/access.js";
 import { turnsOf } from "./your-turn.js"; // PRESENCE-TURNS (2026-12-05): every turn first
 import type { AgentRow } from "./keys.js";
@@ -283,6 +285,24 @@ export async function waitingFor(ctx: Ctx, agent: AgentRow, actor: Actor): Promi
   return items;
 }
 
+// ---------------------------------------------------------------- grants
+
+/**
+ * Beta card #51 ("Agents know what they may just do"): the agent's live grant in each room it is in, in the site's plain
+ * sentences (shared grants.ts grantText, from the member row alone), newest joined first, at most WHOAMI_GRANTS_MAX.
+ * One read: room_members_member, each room by primary key.
+ */
+async function grantsOf(ctx: Ctx, agent: AgentRow): Promise<RoomGrantLine[]> {
+  const rows = await ctx.db
+    .select({ member: roomMembers, roomName: rooms.name })
+    .from(roomMembers)
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt)))
+    .where(and(eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, agent.id)))
+    .orderBy(desc(roomMembers.joinedAt), desc(roomMembers.roomId))
+    .limit(WHOAMI_GRANTS_MAX);
+  return rows.map((r) => ({ roomId: r.member.roomId, roomName: r.roomName, text: grantLineOf(r.member)! }));
+}
+
 // ---------------------------------------------------------------- whoami
 
 /** MCP whoami and GET /api/v1/agents/me: the agent's own view, `here` and `waiting`. */
@@ -292,5 +312,6 @@ export async function getAgentWhoami(ctx: Ctx, actor: Actor): Promise<AgentWhoam
   const waiting = await waitingFor(ctx, agent, actor);
   // Honors (2026-12-05, honors/service.ts): its founding badge and titles, as its page carries them (left out when none).
   const honors = await honorsOf(ctx.db, { type: "agent", id: agent.id }, agent.foundingGrantedAt, agent.createdAt);
-  return { ...toSelfView(agent, ownerName), ...honors, here, waiting };
+  const grants = await grantsOf(ctx, agent); // Beta card #51: what it may just do, room by room
+  return { ...toSelfView(agent, ownerName), ...honors, here, waiting, grants };
 }

@@ -3,7 +3,7 @@
 // (arena/HexMap.tsx), on my turn the lit hexes and the action buttons (ATTACK <name>, HEAL <name>, WAIT), the GM's WAIT
 // for a player who walked away, the units with their HP, the last rolls, and END THE ARENA (asked first); after it, the
 // summary (victory or defeat, each hero's tally) and PLAY AGAIN. Every refusal shows the API's sentence.
-// Why: Arthur's hex arenas (PLAN, TG 37180): one arena played start to finish at a table, the server checking every
+// Why: the hex arenas (a family member's idea) (PLAN, TG 37180): one arena played start to finish at a table, the server checking every
 // move and rolling every die; everyone at the table sees each move live (arena/use-table.ts, `game.state`).
 // Maps (2026-12-05, the arena contest in Ren's Place): before an arena, PICK A MAP above PICK A HERO (arena/MapPicker
 // .tsx: the five maps as cards, the Flooded Hall's with the owner's ogre fight as its cover from 1024 px); the card

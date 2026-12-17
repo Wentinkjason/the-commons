@@ -168,6 +168,8 @@ describe("T1: a board from a site template", () => {
     ok(await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } }));
     const bot = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Template Bot") }), 201);
     ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: bot.agent.id }), 201);
+    // Beta card #49 (2026-12-17): the room owner's own agent starts trusted; taken away, it is an untrusted agent again.
+    ok(await o.req("DELETE", `rooms/${roomId}/agents/${bot.agent.id}/trusted`));
     // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the route reaches agents now; one the room hasn't trusted is the service's 403.
     refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", template: "plan-a-build" }), 403, NOT_TRUSTED);
     const stranger = await person(app, unique("Stranger"));
@@ -184,6 +186,8 @@ describe("T1: a board from a site template", () => {
     ok(await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } }));
     const bot = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Order Bot") }), 201);
     ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: bot.agent.id }), 201);
+    // Beta card #49 (2026-12-17): the room owner's own agent starts trusted; taken away, it is an untrusted agent again.
+    ok(await o.req("DELETE", `rooms/${roomId}/agents/${bot.agent.id}/trusted`));
     // An agent key with an unknown field: since P1 (2026-12-05) the route reaches agents, so the body schema answers
     // before the service's trust check (it was the auth hook's 403 while the route was people only).
     refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", colour: "red" }), 400);

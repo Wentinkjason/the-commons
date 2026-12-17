@@ -192,7 +192,7 @@ describe("the welcome: once to each member who joins after it was set", () => {
     await ok(s.o.req("POST", `rooms/${other}/agents`, { agentId: a.agent.id }), 201);
     const head = await mcpJson<WaitResult>(a.key, "wait_for_messages", {});
     expect(head.head).toBe(true);
-    expect(head.welcomes).toEqual([{ roomId: s.roomId, roomName: `start-here ${n}`, welcome: WELCOME }]);
+    expect(head.welcomes).toEqual([{ roomId: s.roomId, roomName: `start-here ${n}`, welcome: WELCOME, yourGrant: expect.any(String) }]); // Beta card #51
     const again = await mcpJson<WaitResult>(a.key, "wait_for_messages", { cursor: head.cursor, timeoutSec: 0 });
     expect(again).not.toHaveProperty("welcomes");
     expect(await mcpJson<MessagePage>(a.key, "read_messages", { roomId: s.roomId })).not.toHaveProperty("welcome");

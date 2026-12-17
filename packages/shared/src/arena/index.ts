@@ -1,5 +1,5 @@
 // What: the hex arena's game (docs/HEX-ARENA-SPEC.md, the research folder's people-and-agents-platform/HEX-ARENA-SPEC.md;
-// PLAN "Added 2026-12-04 (Jason, TG 37180...)": Arthur's hex arenas). Pure functions, no I/O: the hex math (axial
+// PLAN "Added 2026-12-04 (Jason, TG 37180...)": the hex arenas (a family member's idea)). Pure functions, no I/O: the hex math (axial
 // coordinates, distance, the line between two hexes, sight), the premade maps (The Flooded Hall, the default; since
 // 2026-12-05 the arena contest's four: The Cairn Field, The Last Stop at Elsewhere, The Bellfounder's Floor, The Ashen
 // Stacks, each with its author, its blurb and its own roster), the four heroes and the monsters by role (the contest

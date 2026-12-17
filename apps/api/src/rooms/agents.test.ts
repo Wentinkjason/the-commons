@@ -316,7 +316,8 @@ describe("A2 adding an agent", () => {
     expect(member).toEqual({
       type: "agent", id: agent.id, name: agent.name, role: "member", isAgent: true, ownerName: o.name, ownerId: o.id, // run 3
       // C0b: work. Beta card #20 (2026-12-07): a new agent member starts at notify `mentions`, shown on its row.
-      agent: { modelLabel: "Claude", post: true, react: true, work: true, scope: "since_join", muted: false, notify: "mentions" },
+      // Beta card #49 (2026-12-17): the room's owner brought their own agent in, so it starts trusted here.
+      agent: { modelLabel: "Claude", post: true, react: true, work: true, scope: "since_join", muted: false, notify: "mentions", trusted: true },
     });
     expect((await db.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, agent.id))))[0].notify)
       .toBe("mentions");

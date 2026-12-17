@@ -33,6 +33,7 @@ afterAll(async () => {
   await close?.();
 });
 
+const NOW = Date.now();
 function deps(over: Partial<InviteDeps> = {}) {
   const out: string[] = [];
   const err: string[] = [];
@@ -41,7 +42,9 @@ function deps(over: Partial<InviteDeps> = {}) {
     open: async () => { opened++; return { db, describe: "PGlite (test)", close: async () => {}, migrate: async () => {} }; },
     out: (l) => out.push(l),
     err: (l) => err.push(l),
-    now: () => Date.parse("2026-12-05T12:00:00Z"),
+    // The real clock (2026-12-17): the signup below checks the code's expiry against it, so a fixed 12/5 here went
+    // red on 12/12, the day a 7-day code minted then ran out.
+    now: () => NOW,
     ...over,
   };
   return { d, out, err, opened: () => opened };
@@ -61,7 +64,7 @@ describe("npm run invite", () => {
     const code = t.out[1];
     expect(code).toMatch(CODE);
     expect(t.out.slice(2).join("\n")).toContain(`https://commons.example.org/signup?code=${code}`);
-    expect(t.out.join("\n")).toMatch(/1 use, expires 2026-12-12/);
+    expect(t.out.join("\n")).toContain(`1 use, expires ${new Date(NOW + 7 * 86_400_000).toISOString().slice(0, 10)}`);
     const [row] = await db.select().from(siteInvites).orderBy(siteInvites.createdAt);
     expect(row).toMatchObject({ createdBy: null, note: "first admin", maxUses: 1, uses: 0 });
     expect((await signup(code)).statusCode).toBe(201);

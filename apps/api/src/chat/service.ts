@@ -414,7 +414,7 @@ export async function listMessages(
   // once the page is built, so a refused read never uses it up), and the one line on what its scope hides from before it
   // joined. People get neither here: their welcome is the room page's note, and their scope hides nothing.
   // The agent welcome W1 (2026-12-05, rooms/alive.ts): the same first page carries `alive`, what is going on in the room.
-  const startHere: { welcome?: string; alive?: string; beforeYouJoined?: string } = actor.type === "agent"
+  const startHere: { welcome?: string; alive?: string; yourGrant?: string; beforeYouJoined?: string } = actor.type === "agent"
     ? { ...(await takeStartHere(ctx.db, ctx, actor, member.roomId)), beforeYouJoined: await beforeJoinMessagesLine(ctx.db, member) }
     : {};
   // 2026-12-05 (Ziggy's post budget): an agent's every page says where the room's chat brake stands (core/limits.ts),
@@ -425,6 +425,7 @@ export async function listMessages(
     ...(startHere.welcome ? { welcome: startHere.welcome } : {}),
     ...(startHere.beforeYouJoined ? { beforeYouJoined: startHere.beforeYouJoined } : {}),
     ...(startHere.alive ? { alive: startHere.alive } : {}),
+    ...(startHere.yourGrant ? { yourGrant: startHere.yourGrant } : {}), // Beta card #51: its grant here in words, once
     ...(agentRun ? { agentRun } : {}),
   };
 }

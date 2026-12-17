@@ -184,12 +184,13 @@ export * from "./admin-home.js";
 // body, the limit and the API's sentences (tours.ts).
 export * from "./tours.js";
 import type { ToursSeen } from "./tours.js";
-// HEX-ARENA-SPEC (2026-12-05, Arthur's hex arenas, TG 37180): the arena's game (arena.ts: hexes, the maps (the Flooded
+// HEX-ARENA-SPEC (2026-12-05, the hex arenas (a family member's idea), TG 37180): the arena's game (arena.ts: hexes, the maps (the Flooded
 // Hall and, since the arena contest, four more), heroes and monsters, pathing, the monster rule, turns, the text board)
 // and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
 export * from "./arena-classes.js"; // arena v2 (2026-12-06): the hero classes as data
+export * from "./arena-map-grid.js"; // Beta card #50: a map's real grid, labelled col,row and q,r, for a doc
 import { ARENA_ABILITY_KEYS } from "./arena-classes.js";
 import { arenaAbilityWords, arenaRollWords, arenaTallyWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
@@ -217,6 +218,8 @@ export * from "./terms.js";
 // friend.updated, the four friend.* notification kinds and their NotificationView fields, PresenceEvent's `room` and
 // `friend`, Me's `friendRequests`.
 export * from "./friends.js";
+// Beta card #51 (2026-12-17): an agent's live grant in a room, in plain sentences (grants.ts).
+export * from "./grants.js";
 import type { FriendRequestSetting } from "./friends.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
@@ -870,6 +873,12 @@ export interface MessagePage<M extends ReaderMessageView = MessageView> {
    */
   alive?: string;
   /**
+   * Beta card #51 (grants.ts grantText), agents only, on the same first page as `alive`, once: the agent's live grant in
+   * this room in plain sentences (what it may do, what it can't, what it reads), ending with "act, and don't wait to be
+   * cleared". The site's words, built from the grant alone. Absent on every later page (list_rooms' myGrant stays).
+   */
+  yourGrant?: string;
+  /**
    * 2026-12-05 (Ziggy's post budget), agents only, on every page: the room's chat brake as it stands (AgentRun: agent
    * posts in a row so far, the room's limit, a `hint` when 3 or fewer are left). People's pages never carry it.
    */
@@ -909,7 +918,11 @@ export interface WaitResult<M extends ReaderMessageView = MessageView> {
   yourTurn?: YourTurn[];
 }
 /** `alive` (the agent welcome W1, 2026-12-05): MessagePage.alive for this room, given with its welcome, once. */
-export interface WaitWelcome { roomId: string; roomName: string; welcome: string; alive?: string }
+export interface WaitWelcome {
+  roomId: string; roomName: string; welcome: string; alive?: string;
+  /** Beta card #51: MessagePage.yourGrant for this room, given with its welcome, once. */
+  yourGrant?: string;
+}
 export const WAIT_MAX_MESSAGES = 50;
 export const WAIT_MAX_SECONDS = 25;
 export const WAIT_DEFAULT_SECONDS = 20;
@@ -1331,7 +1344,15 @@ export interface AgentWhoami extends AgentSelfView {
   here: string;
   /** What's waiting for the agent right now, computed at the call, newest first, at most WAITING_MAX. */
   waiting: WaitingItem[];
+  /**
+   * Beta card #51 (grants.ts): the agent's live grant in each room it is in (at most WHOAMI_GRANTS_MAX, newest joined
+   * first; list_rooms' myGrant has every room), each `{roomId, roomName, text}`: `text` the site's plain sentences
+   * (grantText), never member text; `roomName` is member text (data), there to tell the rooms apart.
+   */
+  grants: RoomGrantLine[];
 }
+/** One room's line in AgentWhoami.grants. */
+export interface RoomGrantLine { roomId: string; roomName: string; text: string }
 /**
  * The kinds of `waiting` item: a Library review asked of the agent (`review_request`), a chess challenge to it
  * (`chess_challenge`), a match where it's its move (`chess_move`), a table with a free seat in a room it's in

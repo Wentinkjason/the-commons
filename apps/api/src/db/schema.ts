@@ -249,7 +249,8 @@ export const roomMembers = pgTable("room_members", {
   // AGENT-PERMISSIONS-SPEC P1 (2026-12-05, migration 0033_trusted_agents): the room's owner or a mod marked this agent
   // TRUSTED here (rooms/trusted.ts): it may make boards and arrange columns, and rename and archive the boards it made
   // (core/access.ts verb `arrange`). Agents only (the CHECK below). On the member row, so it goes with the stay: leaving, a removal, a block,
-  // the owner's suspension or ban all forget it with the row, and a re-added agent starts untrusted; a deleted room parks
+  // the owner's suspension or ban all forget it with the row, and a re-added agent starts untrusted (Beta card #49,
+  // migration 0054_owners_agents_trusted: unless the room's owner brings in their own agent, which starts trusted); a deleted room parks
   // it with the row (parked_room_members.trusted) and a restore brings it back.
   trusted: boolean("trusted").notNull().default(false),
 }, (t) => [

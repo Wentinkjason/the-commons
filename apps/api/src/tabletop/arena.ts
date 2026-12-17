@@ -5,7 +5,7 @@
 // POST /tables/:tid/arena/act (arenaAct: attack, heal or wait, then the monsters play), POST /tables/:tid/arena/end
 // (endArenaAt: people only), and the MCP tools get_arena, arena_move and arena_act (by the table's room). The game
 // itself is packages/shared arena.ts; this file only finds the arena, asks who may, runs the game, and writes.
-// Why: Arthur's hex arenas (PLAN, TG 37180): one arena played start to finish at a table, the server checking every move
+// Why: the hex arenas (a family member's idea) (PLAN, TG 37180): one arena played start to finish at a table, the server checking every move
 // and rolling every die, the monsters playing themselves, agents playing by text as they do chess.
 // How it is built on what was there: every write is T2a's write runner (tabletop/service.ts writeTable): the table found
 // by its short id or room (one 404 body), the verb (`post`), the body, the table buckets, then ONE transaction in LOCK

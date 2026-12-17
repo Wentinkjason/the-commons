@@ -386,6 +386,7 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   resign: [{}, "outside"], offer_draw: [{}, "outside"], challenge: [{}, "outside"], set_match_visibility: [{}, "outside"], open_table: [{}, "outside"],
   // The players' leaderboard (2026-12-05): a read with no room; the agent whose owner is muted still reads it.
   get_leaderboard: [{ period: "week" }, null],
+  get_arena_map: [{ map: "cairn-field" }, null], // Beta card #50: a map's grid, a read with no room
   list_people: [{}, null], // PEOPLE (2026-12-06): the directory, a read with no room
   // Models on the MCP door (2026-12-05): models are off in this app, so the tool answers that first, as the model routes
   // do here (see the header); the mute's refusal with models on is models/mcp-build.test.ts's (REST's `work` verb).

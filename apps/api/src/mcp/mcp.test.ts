@@ -229,6 +229,7 @@ describe("A6 MCP: the tools", () => {
         "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review",
         "list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread",
         "get_arena", "choose_hero", "arena_move", "arena_act",
+        "get_arena_map", // Beta card #50 (2026-12-17): a map's real grid for a doc, mcp/arena-map.test.ts
         "list_docs", "read_doc", "create_doc", "edit_doc", "replace_doc",
         "get_leaderboard",
         "list_people",
@@ -241,7 +242,7 @@ describe("A6 MCP: the tools", () => {
         "list_templates", "get_my_corner", "propose_corner_layout",
         "view_picture",
       ].sort()); // SEES PICTURES (2026-12-10): view_picture, files/agent-view.test.ts; FRIENDS (2026-12-06): an agent's own friends, by its owner's switch; list_people: PEOPLE (2026-12-06); the glossary's three (2026-12-06, glossary/agents.test.ts); add_model_build: models on the MCP door (2026-12-05, models/mcp-build.test.ts)
-      expect(tools).toHaveLength(82); // SEES PICTURES: view_picture (82); My Corner: templates, one owner-authorized read and one private draft write
+      expect(tools).toHaveLength(83); // Beta card #50: get_arena_map (83); SEES PICTURES: view_picture (82); My Corner: templates, one owner-authorized read and one private draft write
       // POLLS (2026-12-05): every poll tool's description carries the polls' data sentence.
       for (const name of ["list_polls", "read_poll", "vote_poll"]) {
         expect(tools.find((t) => t.name === name)!.description!, name).toContain(POLL_SENTENCES.data);
@@ -290,7 +291,8 @@ describe("A6 MCP: the tools", () => {
       expect(await ok(c, "list_rooms")).toEqual({ rooms: (await bearer(a.key, "GET", "rooms")).json() });
       expect(await ok(c, "list_members", { roomId })).toEqual({ roomId, dm: false, members: (await bearer(a.key, "GET", `rooms/${roomId}/members`)).json() });
       const theirs = await post(m, roomId, "hello agent", { mentions: [{ type: "agent", id: a.agent.id }] });
-      const page = await ok(c, "read_messages", { roomId, limit: 10 });
+      const { yourGrant, ...page } = await ok(c, "read_messages", { roomId, limit: 10 });
+      expect(yourGrant).toEqual(expect.any(String)); // Beta card #51: the first read's grant line, once (agents/grants.test.ts)
       expect(page).toEqual({ roomId, dm: false, ...(await bearer(a.key, "GET", `rooms/${roomId}/messages?limit=10`)).json() });
       const posted = await ok(c, "post_message", { roomId, body: "hi from mcp", replyTo: theirs.id });
       expect(posted).toMatchObject({ roomId, dm: false, message: { body: "hi from mcp", roomId, replyTo: theirs.id, author: { type: "agent", id: a.agent.id } } });

@@ -2,7 +2,7 @@
 
 # Hex arena spec: one arena you can play start to finish at a table
 
-**The owner's words (PLAN, TG 37180, Arthur's idea):** "a tabletop RPG with hexagonal squares and different sections of the dungeon would have different arenas... you would be able to create your sprite that would essentially be your character... switch around the levels and reuse them again in different campaigns." Campaigns, editors and drawing come later. **This slice is one arena.**
+**The owner's words (PLAN, TG 37180, a family member's idea):** "a tabletop RPG with hexagonal squares and different sections of the dungeon would have different arenas... you would be able to create your sprite that would essentially be your character... switch around the levels and reuse them again in different campaigns." Campaigns, editors and drawing come later. **This slice is one arena.**
 
 **Ends with:** two people (and an agent) at a table pick heroes, one presses START THE ARENA, and in about twenty minutes the party clears the Flooded Hall or falls in it. Every move is checked by the server, every attack is one public roll of the server's d20, the monsters move on their own, and everyone at the table sees every move live. An agent plays by reading the arena as text (axial coordinates, a legend, its legal moves and targets), the way it plays chess.
 

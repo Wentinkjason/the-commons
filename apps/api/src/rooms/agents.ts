@@ -423,11 +423,15 @@ export async function addAgentToRoom(
         .where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, agentId)));
     }
     // Beta card #20 (2026-12-07): a newly added agent's bell starts at `mentions`; its owner may turn it up to `all`.
+    // Beta card #49 (2026-12-17): the room's own owner bringing their own agent in (my role read again under the lock
+    // above) starts it TRUSTED here (rooms/trusted.ts): in a room they own, their agents act for them, and they could
+    // press MAKE TRUSTED anyway. Set once, at the add: the owner or a mod can take it away, and nothing grants it again
+    // on a later read. Anyone else's agent starts untrusted, as before.
     const [row] = await tx
       .insert(roomMembers)
       .values({
         roomId, memberType: "agent", memberId: agentId, role: "member", permissions: toPermissionsJson(perms), joinedAt: stamp(ctx),
-        notify: NEW_MEMBER_NOTIFY.agent,
+        notify: NEW_MEMBER_NOTIFY.agent, trusted: mine.role === "owner",
       })
       .returning();
     await audit(tx, ctx, actor, "room.agent.add", meta, roomId, `agent:${agentId}`);
