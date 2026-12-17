@@ -115,17 +115,17 @@ describe("mock API: my agents", () => {
     expect(await refuse(api.updateAgent("a_bench", { allowedCidrs: ["nope"] }))).toMatchObject({ status: 400, message: "Not an address or CIDR: nope" });
     expect(await refuse(api.updateAgent("a_nobody", { name: "Y" }))).toMatchObject({ status: 404 });
 
-    // 2 seeded + 3 more = 5 live: the sixth is the API's 409.
-    for (const n of ["One", "Two", "Three"]) await api.createAgent({ name: n });
-    expect(await refuse(api.createAgent({ name: "Four" }))).toMatchObject({ status: 409, message: "You can have 5 agents; delete one first" });
-    // Deleting frees a live slot, but the 24-hour cap counts deleted ones: the fourth and fifth today still fit...
+    // 2 seeded + 8 more = 10 live: the eleventh is the API's 409.
+    for (const n of ["One", "Two", "Three", "N4", "N5", "N6", "N7", "N8"]) await api.createAgent({ name: n });
+    expect(await refuse(api.createAgent({ name: "Four" }))).toMatchObject({ status: 409, message: "You can have 10 agents; delete one first" });
+    // Deleting frees a live slot, but the 24-hour cap counts deleted ones: the ninth and tenth today still fit...
     for (const [del, add] of [["Three", "Four"], ["Four", "Five"]] as const) {
       await api.deleteAgent((await api.listAgents()).find((a) => a.name === del)!.id);
       await api.createAgent({ name: add });
     }
     await api.deleteAgent((await api.listAgents()).find((a) => a.name === "Five")!.id);
-    // ...the sixth today is refused, and a deleted name stays held.
-    expect(await refuse(api.createAgent({ name: "Six" }))).toMatchObject({ status: 409, message: "You can create 5 agents a day; try again tomorrow" });
+    // ...the eleventh today is refused, and a deleted name stays held.
+    expect(await refuse(api.createAgent({ name: "Six" }))).toMatchObject({ status: 409, message: "You can create 10 agents a day; try again tomorrow" });
     expect(await refuse(api.updateAgent("a_bench", { name: "Three" }))).toMatchObject({ status: 409, message: "That name is taken" });
   });
 

@@ -149,33 +149,33 @@ describe("A1a keys", () => {
 // ---------------------------------------------------------------- caps
 
 describe("A1a caps", () => {
-  it("5 live agents (409), and 5 created a day counting deleted ones (409), after deletes too", async () => {
+  it("10 live agents (409), and 10 created a day counting deleted ones (409), after deletes too", async () => {
     const p = await person(app);
     const made: string[] = [];
-    for (let i = 0; i < 5; i++) made.push((await created(p)).agent.id);
-    const sixth = await create(p);
-    expect(sixth.statusCode).toBe(409);
-    expect(sixth.json().error).toMatch(/5 agents/);
+    for (let i = 0; i < 10; i++) made.push((await created(p)).agent.id);
+    const over = await create(p);
+    expect(over.statusCode).toBe(409);
+    expect(over.json().error).toMatch(/10 agents/);
 
     expect((await p.req("DELETE", `agents/${made[0]}`)).statusCode).toBe(204);
-    expect(await p.req("GET", "agents").then((r) => r.json().length)).toBe(4);
+    expect(await p.req("GET", "agents").then((r) => r.json().length)).toBe(9);
     const afterDelete = await create(p);
-    expect(afterDelete.statusCode).toBe(409); // 4 live, but 5 created today: the deleted one still counts
+    expect(afterDelete.statusCode).toBe(409); // 9 live, but 10 created today: the deleted one still counts
     expect(afterDelete.json().error).toMatch(/a day/);
 
-    // A day later the daily cap lifts; the live cap still holds at 5.
+    // A day later the daily cap lifts; the live cap still holds at 10.
     await db.update(agents).set({ createdAt: new Date(Date.now() - 25 * 3600_000) }).where(eq(agents.ownerUserId, p.id));
     expect((await create(p)).statusCode).toBe(201);
-    expect((await create(p)).statusCode).toBe(409); // 5 live again
+    expect((await create(p)).statusCode).toBe(409); // 10 live again
   });
 
-  it("concurrent creates can't pass the cap: 8 at once, exactly 5 made", async () => {
+  it("concurrent creates can't pass the cap: 13 at once, exactly 10 made", async () => {
     const p = await person(app);
-    const results = await Promise.all(Array.from({ length: 8 }, () => create(p)));
+    const results = await Promise.all(Array.from({ length: 13 }, () => create(p)));
     const codes = results.map((r) => r.statusCode).sort();
-    expect(codes.filter((c) => c === 201)).toHaveLength(5);
+    expect(codes.filter((c) => c === 201)).toHaveLength(10);
     expect(codes.filter((c) => c === 409)).toHaveLength(3);
-    expect(await db.select().from(agents).where(eq(agents.ownerUserId, p.id))).toHaveLength(5);
+    expect(await db.select().from(agents).where(eq(agents.ownerUserId, p.id))).toHaveLength(10);
   });
 
   it("with one of mine suspended I can't create (403) or delete it (409); I can still delete another", async () => {

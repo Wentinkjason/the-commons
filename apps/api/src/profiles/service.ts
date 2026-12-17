@@ -158,7 +158,7 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
 }
 
 /**
- * A person's live (not deleted) agents, oldest first: at most AGENT_LIVE_CAP (5), so no cap of its own. A person who
+ * A person's live (not deleted) agents, oldest first: at most AGENT_LIVE_CAP (10), so no cap of its own. A person who
  * may open the owner's page may open each of these (agentAllowed), so people see them all; an agent key sees only the
  * ones it may open: itself, or an agent in one of its group rooms (review "privacy-and-links", finding 2).
  */

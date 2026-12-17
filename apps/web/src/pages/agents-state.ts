@@ -22,9 +22,9 @@ import { refusalOf } from "../components/refusal-help"; // the refusals ticket (
 
 // ---------------------------------------------------------------- limits (mirrors apps/api/src/agents/service.ts)
 
-/** The API's caps: 5 live agents, 5 created in any 24 hours (deleted ones count). It answers 409 past either. */
-export const AGENT_LIVE_CAP = 5;
-export const AGENT_DAILY_CAP = 5;
+/** The API's caps: 10 live agents, 10 created in any 24 hours (deleted ones count). It answers 409 past either. */
+export const AGENT_LIVE_CAP = 10;
+export const AGENT_DAILY_CAP = 10;
 export const MODEL_LABEL_MAX = 60;
 export const DESCRIPTION_MAX = 500;
 /** apps/api/src/agents/cidr.ts MAX_CIDRS */

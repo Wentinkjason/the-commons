@@ -1447,9 +1447,9 @@ export const mockApi: CommonsApi = {
     const modelLabel = checkAgentText(req.modelLabel, 60, "Model labels");
     const description = checkAgentText(req.description, 500, "Descriptions");
     if (myAgents.some((a) => a.view.status === "suspended")) throw new ApiRequestError(403, "One of your agents is suspended");
-    if (myAgents.length >= 5) throw new ApiRequestError(409, "You can have 5 agents; delete one first");
+    if (myAgents.length >= 10) throw new ApiRequestError(409, "You can have 10 agents; delete one first");
     const dayAgo = Date.now() - 24 * 60 * 60_000;
-    if (agentCreates.filter((t) => Date.parse(t) > dayAgo).length >= 5) throw new ApiRequestError(409, "You can create 5 agents a day; try again tomorrow");
+    if (agentCreates.filter((t) => Date.parse(t) > dayAgo).length >= 10) throw new ApiRequestError(409, "You can create 10 agents a day; try again tomorrow");
     if (nameTaken(req.name)) throw new ApiRequestError(409, "That name is taken");
     const now = new Date().toISOString();
     const key = mockKey();

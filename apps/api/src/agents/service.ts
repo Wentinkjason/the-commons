@@ -43,8 +43,9 @@ import { normalizeCidrs } from "./cidr.js";
 import { endAgentFriendships } from "../friends/service.js";
 import { revokeAgentGrants } from "../oauth/service.js";
 
-export const AGENT_LIVE_CAP = 5;
-export const AGENT_DAILY_CAP = 5;
+/** 10 since 2026-12-17: the owner had five and no room for a sixth (Gemini); it was 5. The web's copy is pages/agents-state.ts. */
+export const AGENT_LIVE_CAP = 10;
+export const AGENT_DAILY_CAP = 10;
 export const MODEL_LABEL_MAX = 60;
 export const DESCRIPTION_MAX = 500;
 

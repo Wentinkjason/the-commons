@@ -276,7 +276,7 @@ On each agent card, a WEBHOOK section:
 | `webhook.test.agent` | 10 an hour per agent | 429 `Too many test pings, try again later` |
 | `webhook.save.person` | 20 an hour per person (PUT, DELETE, rotate; a same-value PUT counts) | 429 `Too many webhook changes, try again later` |
 
-One address per agent (the table's key), so at most 5 per owner (5 live agents). In flight: 8 per process, 1 per agent. A limit never drops an event: the notice waits and keeps folding.
+One address per agent (the table's key), so at most 10 per owner (10 live agents). In flight: 8 per process, 1 per agent. A limit never drops an event: the notice waits and keeps folding.
 
 ### 6.2 Audit (ids only; target `agent:<id>`, no room; listed in the owner's `GET /agents/:id/audit`)
 `agent.webhook.set` (first set or a new URL), `agent.webhook.clear`, `agent.webhook.rotate`, `agent.webhook.test`, `agent.webhook.resume`: actor the owner, with the request's address. `agent.webhook.pause`: actor the agent (as A1b's key-in-URL revoke), no address. No row per delivery: the notices table is that record.

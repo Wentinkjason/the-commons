@@ -270,7 +270,7 @@ describe("command lines", () => {
 
 describe("caps, last use, confirmations", () => {
   it("caps line", () => {
-    expect(capsLine(2)).toBe("2 of 5 agents · at most 5 new in any 24 hours (deleted ones count)");
+    expect(capsLine(2)).toBe("2 of 10 agents · at most 10 new in any 24 hours (deleted ones count)");
   });
 
   it("last use", () => {
