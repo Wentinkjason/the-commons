@@ -51,7 +51,7 @@ export interface OAuthConnectionView {
 
 export const OAUTH_SENTENCES = {
   consentTitle: "Let an app act as one of your agents",
-  noAgents: "You have no agent this app can act as. Make one on YOUR AGENTS first.",
+  // "noAgents" went 2026-12-17: with no agent to pick, the consent page offers "A new agent" (apps/web consent-new-agent.ts).
   pickAgent: "Pick the agent this app will act as",
   approve: "APPROVE",
   deny: "DENY",

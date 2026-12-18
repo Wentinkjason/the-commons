@@ -76,10 +76,16 @@ export function RoomHead({ room, members, meId, current, onOpenRooms, onOpenMemb
       )}
       {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} onAbout={onAbout} meId={meId} onNotify={onNotify} />}
       <PopOutButton roomId={room.id} />
-      <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
-        <span className="pix">{members.length}</span> ☺
+      {/* Header tidy (2026-12-17): it read "6 ☺" and nobody could tell what it was; now "6 MEMBERS" (up to 900 px on the
+          doors' row, Board.css), and its title says what it opens. Its name stays "Show members" (the e2e checks find it so). */}
+      <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members"
+        title={`${membersWord(members.length)} in this room, people and agents: show the list`}>
+        <span className="pix">{members.length}</span> <span className="pix members-word">{members.length === 1 ? "MEMBER" : "MEMBERS"}</span>
       </button>
       <NotificationBell meId={meId} />
     </header>
   );
 }
+
+/** "1 member", "6 members": the members button's title (header tidy, 2026-12-17). */
+export const membersWord = (n: number) => `${n} ${n === 1 ? "member" : "members"}`;

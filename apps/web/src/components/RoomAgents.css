@@ -147,12 +147,14 @@
 @media (max-width: 1600px) {
   .ra-door-word { display: none; }
 }
-/* Where the header wraps (the same widths as Board.css's room tabs row), the door goes last, after the bell, so when the
-   row is full it is the door that wraps to a row of its own, never the ⚙ menu (whose popover would then hang off the
-   left edge: public-rooms.mjs). Its popover hangs from the header's right edge instead of the button's. */
-@media (max-width: 1280px) and (min-height: 501px), (max-width: 760px) {
+/* Where the header wraps (the same widths as Board.css's room tabs row), the door goes last, after the bell, so it is
+   never the ⚙ menu that wraps (whose popover would then hang off the left edge: public-rooms.mjs). Header tidy
+   (2026-12-17): it sits at the right end of the CHAT | BOARD | DOCS | POLLS row (Board.css's break is order 10, the switch
+   11), so the header is two rows, not three with + AGENT alone on the last. Its popover hangs from the header's right edge
+   instead of the button's. */
+@media (max-width: 1280px) {
   .roomhead:has(> .ra-door) { position: relative; }
-  .roomhead > .ra-door { order: 9; position: static; }
+  .roomhead > .ra-door { order: 12; position: static; }
   .ra-door-pop { top: 100%; right: 8px; width: min(320px, calc(100% - 16px)); }
 }
 @media (max-width: 760px) {

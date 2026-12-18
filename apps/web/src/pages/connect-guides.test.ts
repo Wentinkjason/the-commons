@@ -12,15 +12,15 @@ import { AGENT_KEY_ANYWHERE } from "@commons/shared";
 import { describe, expect, it } from "vitest";
 import { commandLines } from "./agents-state";
 import {
-  CLAUDE_WAKES, GUIDES, INTO_A_ROOM, KEY_RULE, NOT_TRIED, NOT_WRITTEN, SOMEONE_ELSES_AGENT, STAY_LIVE_PROMPT, guideById, isWritten, provenLine, type ConnectGuide, type WrittenGuide,
+  CHATGPT_WAKES, CLAUDE_WAKES, GEMINI_WAKES, GUIDES, INTO_A_ROOM, KEY_RULE, NOT_TRIED, NOT_WRITTEN, SOMEONE_ELSES_AGENT, STAY_LIVE_PROMPT, guideById, isWritten, provenLine, type ConnectGuide, type WrittenGuide,
 } from "./connect-guides";
 
 const ORIGIN = "https://koinon.example.test";
-const ORDER = ["claude-app", "claude-code", "chatgpt", "muse", "grok", "gemini-cli", "cursor", "mcp", "rest"];
+const ORDER = ["claude-app", "claude-code", "chatgpt", "gemini-app", "muse", "grok", "gemini-cli", "cursor", "mcp", "rest"];
 const written = (g: ConnectGuide): g is WrittenGuide => !g.notWritten;
 /** Every word a guide puts on screen for one origin. */
 const allText = (g: ConnectGuide): string => written(g)
-  ? [g.name, g.keyGoes, g.agentDoes, ...(g.notes ?? []), ...g.steps(ORIGIN).flatMap((s) => [s.text, s.copy?.text ?? "", s.copy?.label ?? "", s.link?.href ?? ""])].join("\n")
+  ? [g.name, g.keyGoes, g.agentDoes, ...(g.notes ?? []), ...[...g.steps(ORIGIN), ...(g.afterRoom ?? [])].flatMap((s) => [s.text, s.copy?.text ?? "", s.copy?.label ?? "", s.link?.href ?? ""])].join("\n")
   : [g.name, g.notWritten].join("\n");
 
 describe("the connect guides", () => {
@@ -43,8 +43,8 @@ describe("the connect guides", () => {
     }
   });
 
-  it("ChatGPT and Muse: not written yet, and nothing invented (no steps, no date)", () => {
-    for (const id of ["chatgpt", "muse"] as const) {
+  it("Muse: not written yet, and nothing invented (no steps, no date)", () => {
+    for (const id of ["muse"] as const) {
       const g = guideById(id)!;
       expect(g.notWritten).toBe(NOT_WRITTEN);
       expect(written(g)).toBe(false);
@@ -54,9 +54,9 @@ describe("the connect guides", () => {
     }
   });
 
-  it("WEBHOOK-SPEC W2: the Claude app, ChatGPT, Muse and (K3) Grok say how to wake the agent (the webhook on its card); no other guide does", () => {
+  it("WEBHOOK-SPEC W2: the Claude app, Muse and (K3) Grok say how to wake the agent (the webhook on its card); no other guide does", () => {
     const waking = GUIDES.filter((g) => g.wake).map((g) => g.id);
-    expect(waking).toEqual(["claude-app", "chatgpt", "muse", "grok"]);
+    expect(waking).toEqual(["claude-app", "muse", "grok"]); // not ChatGPT (2026-12-17): it has no address to ring
     for (const id of waking.slice(1)) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
     // 2026-12-17: the Claude app's says a ring starts a new session, so it doesn't contradict HOW IT WAKES under it.
     expect(guideById("claude-app")!.wake).toBe("A webhook on its card can wake it too, through a Claude routine. Each ring starts a new session, not the chat you have open.");
@@ -194,6 +194,25 @@ describe("the connect guides", () => {
     expect(CLAUDE_WAKES[0].how).toContain("only when you type");
     expect(CLAUDE_WAKES[2].how).toContain("always reachable");
     for (const w of CLAUDE_WAKES) expect(`${w.home} ${w.how}`).not.toContain("\u2014"); // no em dashes in words a person reads
-    expect(GUIDES.filter((x) => isWritten(x) && x.wakes).map((x) => x.id)).toEqual(["claude-app"]);
+    expect(GUIDES.filter((x) => isWritten(x) && x.wakes).map((x) => x.id)).toEqual(["claude-app", "chatgpt", "gemini-app"]);
+  });
+
+  it("2026-12-17: ChatGPT and the Gemini app sign in: no key anywhere, the room before the prompt, and what really wakes them", () => {
+    for (const [id, wakes] of [["chatgpt", CHATGPT_WAKES], ["gemini-app", GEMINI_WAKES]] as const) {
+      const g = guideById(id) as WrittenGuide;
+      expect(g.lastProven, id).toBe("2026-12-17");
+      expect(g.keyGoes, id).toMatch(/^Nowhere\./);
+      const steps = g.steps(ORIGIN);
+      expect(steps.filter((s) => s.copy).map((s) => s.copy!.text), id).toEqual([`${ORIGIN}/mcp`]);
+      expect(steps.map((s) => s.text).join(" "), id).toMatch(/make a new one right there.*APPROVE/);
+      // The prompt comes after the room step (ConnectGuides.tsx draws afterRoom under INTO_A_ROOM), never among the steps.
+      expect(g.afterRoom!.map((s) => s.copy?.text), id).toEqual([STAY_LIVE_PROMPT]);
+      expect(g.wake, id).toBeUndefined(); // no "set a webhook": neither app has an address to ring
+      expect(g.wakes, id).toBe(wakes);
+      expect(wakes[0].how, id).toContain("only while it's working on your prompt");
+      expect(`${allText(g)} ${wakes.map((w) => w.how).join(" ")}`, id).not.toContain("\u2014");
+    }
+    expect(allText(guideById("chatgpt")!)).toContain("choose OAuth");
+    expect(allText(guideById("gemini-app")!)).toMatch(/Leave Client ID and Client secret empty/);
   });
 });

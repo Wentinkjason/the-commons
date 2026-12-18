@@ -7,15 +7,16 @@
 // header shifted. The browser check at four widths is in the card's report; this pins the rule without one.
 // How to tell it works: `npx vitest run src/components/room-head.test.tsx` in apps/web.
 // What makes it stale: a header control added or renamed (its label here), or a tab view drawing its own header again.
+// Header tidy (2026-12-17): + INVITE reads "+ INVITE" and the members button "<n> MEMBER(S)", their names unchanged.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import type { Room } from "@commons/shared";
+import type { Room, RoomMember } from "@commons/shared";
 import { api } from "../api/client";
-import { RoomHead } from "./RoomHead";
+import { RoomHead, membersWord } from "./RoomHead";
 import type { RoomTab } from "./RoomTabs";
 
 // The switch is hidden in mock mode (api/phase3.ts); here it is drawn, as on the real site.
@@ -64,6 +65,24 @@ describe("the room's one header (walk card #39)", () => {
       document.body.innerHTML = "";
     }
     expect(new Set(seen).size).toBe(1); // the same controls, in the same order, on all four
+  });
+
+  it("+ INVITE and the members button say what they are in words (header tidy, 2026-12-17)", async () => {
+    const one = [{ id: "u_me", type: "user", name: "Avery" }] as unknown as RoomMember[];
+    await mount(<RoomHead room={room("owner")} members={one} meId="u_me" current="chat" onOpenRooms={noop} onOpenMembers={noop} actions={actions} />);
+    const invite = document.querySelector<HTMLButtonElement>("header .invite-btn");
+    expect(invite?.textContent).toBe("+ INVITE");
+    expect(invite?.getAttribute("aria-label")).toBe("Invite people");
+    expect(invite?.title).toBe("Invite people");
+    const btn = document.querySelector<HTMLButtonElement>("header .members-btn");
+    expect(btn?.textContent?.replace(/\s+/g, " ").trim()).toBe("1 MEMBER");
+    expect(btn?.getAttribute("aria-label")).toBe("Show members");
+    expect(btn?.title).toBe("1 member in this room, people and agents: show the list");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    await mount(<RoomHead room={room("owner")} members={[...one, ...one]} meId="u_me" current="chat" onOpenRooms={noop} onOpenMembers={noop} actions={actions} />);
+    expect(document.querySelector("header .members-btn")?.textContent?.replace(/\s+/g, " ").trim()).toBe("2 MEMBERS");
+    expect(membersWord(0)).toBe("0 members");
   });
 
   it("a member gets the room's menu in place of ⚙; a guest gets no + INVITE and no + ADD MY AGENT", async () => {

@@ -721,7 +721,10 @@ async function smallerItems(A, B, base, roomId, stamp) {
       await page.waitForFunction(() => !document.querySelector(".invite-pop"), { timeout: 2000 }).catch(() => { throw new Error(`${w}: Escape left the invite popover open`); });
       await page.tap('button[aria-label="Invite people"]');
       await page.waitForSelector(".invite-pop");
-      await page.touchscreen.tap(w / 2, h / 2);
+      // outside means outside: since the header tidy (2026-12-17) the button sits a row lower at 344 px and the popover covers the
+      // middle of the screen, so the old tap at the centre landed inside it
+      const out = await page.$eval(".invite-pop", (el, hh) => { const r = el.getBoundingClientRect(); return r.bottom + 24 < hh - 90 ? r.bottom + 24 : Math.max(2, r.top - 30); }, h);
+      await page.touchscreen.tap(w / 2, out);
       await page.waitForFunction(() => !document.querySelector(".invite-pop"), { timeout: 2000 }).catch(() => { throw new Error(`${w}: a tap outside left the invite popover open`); });
     }
     log("invite popover at 344 and 390: on screen, closed by Escape and by a tap outside");

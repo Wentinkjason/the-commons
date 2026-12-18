@@ -61,8 +61,9 @@ export function InviteButton({ roomId, roomName = "this room" }: { roomId: strin
 
   return (
     <span className="invite-wrap" ref={wrap}>
-      {/* Repair (2026-12-02): on a narrow phone the word goes (the button reads "+", its name stays), so the room's name
-          keeps at least 12 characters of the header (PublicRooms.css). */}
+      {/* Header tidy (2026-12-17): "+ INVITE" at every width (it was a bare "+" up to 900 px); up to 900 it sits on the
+          doors' row under the name (Board.css). The space after "+" stays where the button is a flex box (white-space:
+          pre, styles.css); the e2e checks find it by "+ INVITE". */}
       <button type="button" className="voice invite-btn pix" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Invite people" title="Invite people"
         data-tour="room.invite">
         + <span className="invite-word">INVITE</span>

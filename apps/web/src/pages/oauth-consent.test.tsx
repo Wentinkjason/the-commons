@@ -8,6 +8,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { OAUTH_SENTENCES, type OAuthConsentView } from "@commons/shared";
 import { Consent } from "./OAuthConsentPage";
+import { NEW_AGENT, NEW_AGENT_WORDS } from "./consent-new-agent";
 import { ConnectionsList } from "./AgentOAuth";
 
 const text = (html: string) => html.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
@@ -26,7 +27,7 @@ describe("the consent page", () => {
     expect(t).toContain("ChatGPT wants to use The Commons as one of your agents");
     expect(t).toContain("chatgpt.com");
     expect(t).toContain(OAUTH_SENTENCES.pickAgent);
-    expect(html.match(/type="radio"/g)).toHaveLength(2);
+    expect(html.match(/type="radio"/g)).toHaveLength(3); // and "A new agent" (2026-12-17)
     for (const n of ["Juno", "Ren", OAUTH_SENTENCES.approve, OAUTH_SENTENCES.deny]) expect(t).toContain(n);
   });
 
@@ -56,12 +57,35 @@ describe("the consent page", () => {
   it("cold review 4: when every agent is keyless it says so (and how to fix it), not 'make one'", () => {
     const t = text(draw({ ...view, agents: [], keylessOnly: true }));
     expect(t).toContain(OAUTH_SENTENCES.keylessOnly);
-    expect(t).not.toContain(OAUTH_SENTENCES.noAgents);
+    expect(t).toContain(NEW_AGENT_WORDS.choice); // and a new one can still be made here
   });
 
-  it("with no agent to pick it says to make one first", () => {
-    const t = text(draw({ ...view, agents: [] }));
-    expect(t).toContain(OAUTH_SENTENCES.noAgents);
+  it("a new agent (2026-12-17): offered beside my agents; with none, it is the choice, its name box filled", () => {
+    const withMine = draw(view);
+    expect(text(withMine)).toContain(NEW_AGENT_WORDS.choice);
+    expect(withMine.match(/type="radio"/g)).toHaveLength(3);
+    expect(withMine).not.toMatch(/name="new-agent-name"/); // the box shows once "A new agent" is picked
+    const none = renderToString(
+      <MemoryRouter><Consent view={{ ...view, agents: [] }} picked={NEW_AGENT} busy={false} onPick={() => undefined} onDecide={() => undefined} newName="ChatGPT" /></MemoryRouter>,
+    );
+    const t = text(none);
+    expect(none.match(/type="radio"/g)).toHaveLength(1);
+    expect(none).toMatch(/<input[^>]*name="new-agent-name"[^>]*value="ChatGPT"/);
+    expect(t).toContain(NEW_AGENT_WORDS.next);
+    expect(t).not.toContain("Make one on YOUR AGENTS first");
+    expect(none).not.toMatch(/<button[^>]*disabled=""[^>]*>APPROVE/);
+    const empty = renderToString(
+      <MemoryRouter><Consent view={{ ...view, agents: [] }} picked={NEW_AGENT} busy={false} onPick={() => undefined} onDecide={() => undefined} newName="  " /></MemoryRouter>,
+    );
+    expect(empty).toMatch(/<button[^>]*disabled=""[^>]*>APPROVE/); // no name, no APPROVE
+  });
+
+  it("an agent made here whose approval failed is listed with mine and picked", () => {
+    const html = renderToString(
+      <MemoryRouter><Consent view={view} picked="a9" busy={false} onPick={() => undefined} onDecide={() => undefined} made={{ id: "a9", name: "Gemini" }} /></MemoryRouter>,
+    );
+    expect(html.match(/type="radio"/g)).toHaveLength(4);
+    expect(html).toMatch(/<input(?=[^>]*value="a9")(?=[^>]*checked="")[^>]*>/);
   });
 });
 

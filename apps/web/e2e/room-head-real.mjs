@@ -4,14 +4,16 @@
 // the switch's four links, PRIVATE, + INVITE, + ADD MY AGENT, the settings gear, the pop-out and the bell are wholly on
 // screen (none clipped by the window or the header), no two of them overlap, the page doesn't scroll sideways, and the
 // switch is reachable (its links on screen, not covered). The name may end in "…" by design (its title holds it whole);
-// the check prints how much of it shows.
+// the check prints how much of it shows. Header tidy (2026-12-17): the buttons and the switch sit on at most two rows
+// from 901 px (it fails on the old three, + AGENT alone on the last at 1024 and 1280 with the long name) and three
+// below, PRIVATE is in words from 901, + INVITE reads "+ INVITE" and the members button "<n> MEMBER(S)" wherever drawn.
 // Why: the team lead (2026-12-17): every header shot so far was the mock, which hides the switch; on the real site the
 // header holds that too, and a crowded header at 1024 to 1440 would clip or overlap.
 // How: like polls.mjs it binds NO fixed port: the API (dev-server.ts on a fresh temp PGLITE_DIR, SIGNUP_MODE=open) and
 // `vite preview` of the real bundle take free ports it picks (never a protected one); Chrome runs headless on a
 // throwaway profile, signed in once (the API limits sign-ins per address) and resized for each width; at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/room-head-real.mjs   (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: shots room-head-real-<short|long>-<tab>-<width>.png in ROOM_HEAD_OUT, or a temp folder (never committed).
+// Output: shots room-head-real-<short|long>-<tab>-<size>.png in ROOM_HEAD_OUT, or a temp folder (never committed).
 // Prints "ROOM HEAD REAL PASS" or "ROOM HEAD REAL FAIL: ...".
 // What makes it stale: the header's class names (.room-tabs, .vis-tag, .invite-btn, .ra-door-btn, .roommenu-btn,
 // .float-pop, .nbell-btn, .members-btn, .menu-btn), or the API's sign-up and room routes.
@@ -35,7 +37,12 @@ const CHROME = chromePath();
 const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8794, 8795, 8831, 8080, 8790, 8792, 8796]);
 const PASSWORD = "room-head-check-password-123";
-const WIDTHS = (process.env.ROOM_HEAD_WIDTHS || "344,390,768,1024,1280,1440").split(",").map(Number);
+// A size is "<width>" (height 844 under 760 px, else 900) or "<width>x<height>": 844x390 is a phone held sideways.
+const SIZES = (process.env.ROOM_HEAD_WIDTHS || "344,390,768,844x390,1024,1280,1440").split(",").map((s) => {
+  const [w, h] = s.split("x").map(Number);
+  return { width: w, height: h || (w < 760 ? 844 : 900), label: h ? s : String(w) };
+});
+const WIDTHS = SIZES.map((s) => s.label);
 const TABS = [["chat", ""], ["board", "/board"], ["docs", "/docs"], ["polls", "/polls"]];
 const LONG = "friday-build-night-crew1"; // 24 characters
 /** Every header control that must be wholly on screen, never overlapping another. */
@@ -126,7 +133,15 @@ const measure = (page, must, maybe) => page.evaluate((must, maybe) => {
     return { label: a.textContent, ok: !!hit && (hit === a || a.contains(hit)) };
   });
   const hr = head?.getBoundingClientRect();
+  // Header tidy (2026-12-17): the rows the buttons and the switch sit on (a new row where a centre is more than 12 px
+  // below the last); the name and PRIVATE are left out (on a narrow phone they stack, by design).
+  const mids = Object.entries(boxes).filter(([k, b]) => b && k !== "name" && k !== "PRIVATE").map(([, b]) => (b.top + b.bottom) / 2).sort((a, b) => a - b);
+  let rows = mids.length ? 1 : 0;
+  for (let i = 1; i < mids.length; i++) if (mids[i] - mids[i - 1] > 12) rows++;
+  const text = (sel) => head?.querySelector(sel)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
   return {
+    rows, invite: text(".invite-btn"), membersText: boxes.members ? text(".members-btn") : null,
+    privateWhole: !!head?.querySelector(".vis-tag:not(.is-compact)"),
     boxes, tabsReachable, w: innerWidth, h: innerHeight,
     head: hr ? { left: hr.left, right: hr.right, top: hr.top, bottom: hr.bottom } : null,
     sideways: document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth,
@@ -178,13 +193,15 @@ async function run() {
   await signedIn(page);
   if (await page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
 
-  for (const width of WIDTHS) {
+  for (const { width, height, label } of SIZES) {
     const touch = width < 1000;
-    await page.setViewport({ width, height: width < 760 ? 844 : 900, hasTouch: touch, isMobile: touch });
+    const short = height <= 500; // a phone held sideways: two rows, + INVITE beside + AGENT (Board.css)
+    await page.setViewport({ width, height, hasTouch: touch, isMobile: touch });
     for (const [key, room] of Object.entries(rooms)) {
       const names = [];
+      const rowsSeen = [];
       for (const [tab, path] of TABS) {
-        const what = `${key} ${tab.toUpperCase()} at ${width}`;
+        const what = `${key} ${tab.toUpperCase()} at ${label}`;
         await gotoReady(page, `${base}/r/${room.id}${path}`);
         await cutsceneGone(page);
         await page.waitForSelector(".roomhead .room-tabs a");
@@ -208,12 +225,20 @@ async function run() {
         }
         if (m.tabsReachable.length !== 4 || m.tabsReachable.some((t) => !t.ok)) fails.push(`${what}: the switch isn't reachable ${JSON.stringify(m.tabsReachable)}`);
         if (m.sideways) fails.push(`${what}: the page scrolls sideways`);
+        // Header tidy (2026-12-17): two rows from 901 px up (three before, + AGENT alone on the last, at 1024 and 1280
+        // with the long name), three at most below; PRIVATE in words from 901; + INVITE and the members button in words.
+        const maxRows = short || width > 900 ? 2 : 3;
+        if (m.rows > maxRows) fails.push(`${what}: the header's controls take ${m.rows} rows (at most ${maxRows})`);
+        if (width > 900 && !short && !m.privateWhole) fails.push(`${what}: PRIVATE is shrunk to its icon`);
+        if (m.invite !== "+ INVITE") fails.push(`${what}: + INVITE reads "${m.invite}"`);
+        if (m.membersText !== null && !/^\d+ MEMBERS?$/.test(m.membersText)) fails.push(`${what}: the members button reads "${m.membersText}"`);
+        rowsSeen.push(m.rows);
         const cur = await page.$eval(".roomhead .room-tabs [aria-current=page]", (a) => a.textContent).catch(() => "none");
         if (cur !== tab.toUpperCase()) fails.push(`${what}: the switch marks ${cur}`);
         names.push(m.name ? `${Math.round((100 * m.name.shown) / m.name.whole)}%` : "none");
-        await page.screenshot({ path: join(outDir, `room-head-real-${key}-${tab}-${width}.png`) });
+        await page.screenshot({ path: join(outDir, `room-head-real-${key}-${tab}-${label}.png`) });
       }
-      log(`${width} ${key}: CHAT, BOARD, DOCS, POLLS checked; the name shows ${names.join(", ")} of its width`);
+      log(`${label} ${key}: CHAT, BOARD, DOCS, POLLS checked; the name shows ${names.join(", ")} of its width; rows ${rowsSeen.join(", ")}`);
     }
   }
   if (errors.length) fails.push(`browser errors: ${errors.join(" | ")}`);

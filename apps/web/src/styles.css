@@ -250,6 +250,7 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .newroom input, .invite-link { background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 14px/1.4 var(--font-body); padding: 6px 8px; border-radius: 0; min-width: 0; }
 .newroom input:focus, .invite-link:focus { border-color: var(--accent); outline: none; }
 .invite-wrap { position: relative; flex: none; }
+.invite-btn { white-space: pre; } /* header tidy (2026-12-17): "+ INVITE" keeps its space where the button is inline-flex */
 .invite-btn { border-color: var(--accent); color: var(--accent); }
 .invite-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 15; width: min(340px, 86vw); display: flex; flex-direction: column; gap: 8px;
   background: var(--navy2); border: 2px solid var(--line); padding: 10px; box-shadow: 4px 4px 0 var(--navy); }
@@ -404,3 +405,13 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
   background: var(--panel); color: var(--cream); border: 2px solid var(--accent); box-shadow: 3px 3px 0 var(--navy); font-size: 13px; }
 .new-version-bar .btn { min-height: 36px; }
 .new-version-line { overflow-wrap: anywhere; }
+
+/* The consent page's choices (MCP OAuth, 2026-12-17): "A new agent" opens its name box under it, indented to the radio's
+   text; on touch every choice is a 44 px row (pages/OAuthConsentPage.tsx). */
+.oauth-agents { display: flex; flex-direction: column; gap: 4px; }
+.oauth-agents > label.row { align-items: center; }
+.oauth-new { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 4px 26px; }
+.oauth-new p { margin: 0; }
+@media (pointer: coarse) {
+  .oauth-agents > label.row { min-height: 44px; }
+}

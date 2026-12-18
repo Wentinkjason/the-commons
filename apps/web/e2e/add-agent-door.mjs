@@ -109,7 +109,7 @@ async function withoutDoor(page) {
     await page.keyboard.press("Escape").catch(() => undefined);
     await page.evaluate(() => document.querySelector(".scrim")?.click());
     await sleep(300);
-    return there ? "behind the ☺ members button, 2 clicks" : "not reachable";
+    return there ? "behind the N MEMBERS button, 2 clicks" : "not reachable";
   }
   return "not reachable";
 }

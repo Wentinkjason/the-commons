@@ -66,12 +66,9 @@
 .ws-actions .newroom-btn { margin: 0; min-height: 44px; }
 .ws-body .roomgroup .dmlink { min-height: 44px; }
 
-/* The spine costs the centre 64 px (768: 484 px, was 548): up to 900 px the room header's + INVITE keeps its "+" only
-   (its name stays "Invite people", as on a narrow phone, PublicRooms.css), so the bell stays on the name's row. */
-@media (max-width: 900px) {
-  .invite-word { display: none; }
-  .invite-btn { min-width: 32px; padding-left: 8px; padding-right: 8px; }
-}
+/* Header tidy (2026-12-17): + INVITE says its word again at 761 to 900 px (it was a bare "+" there, beside + AGENT, and a
+   newcomer couldn't tell what it did). + AGENT moved to the CHAT | BOARD | DOCS | POLLS row (RoomAgents.css), which
+   gave the name's row the room back. */
 @media (pointer: coarse) {
   .rail-head { display: flex; align-items: center; min-height: 44px; margin: 0 0 8px; }
 }

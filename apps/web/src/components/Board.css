@@ -207,12 +207,43 @@
   .board-cols { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 }
 /* Below 1280 px the centre is narrow enough (768: 548 px; 1101-1280: the right rail is back) that the switch beside the
-   room's name squeezed a 40-character name to 6 characters (public-rooms.mjs, 2026-12-02): it takes its own row. Not
-   on a short screen (a phone held sideways, 844x390): there the row cost the feed its last lines under a long draft
-   (room-page.mjs, UX 12), so the switch stays beside a name that ellipsises. Portrait phones (760 and less) always wrap. */
-@media (max-width: 1280px) and (min-height: 501px), (max-width: 760px) {
-  .roomhead.with-tabs { flex-wrap: wrap; row-gap: 4px; }
-  .roomhead.with-tabs .room-tabs { order: 10; flex-basis: 100%; }
+   room's name squeezed a 40-character name to 6 characters (public-rooms.mjs, 2026-12-02): it takes its own row.
+   Header tidy (2026-12-17): on a short screen too (a phone held sideways, 844x390). It was kept to one row there so the
+   feed kept its lines under a long draft (room-page.mjs, UX 12), but one row can't hold the switch, both doors and the
+   buttons: the name showed nothing and the pop-out, members and bell sat off the right edge (room-head-real.mjs). */
+/* Header tidy (2026-12-17, the header's leftovers): where it wraps, the rows are fixed, so it never wraps by accident.
+   From 901 to 1280 px, two rows: the name, PRIVATE, + INVITE, ⚙, pop-out, members and bell; then CHAT | BOARD | DOCS |
+   POLLS with + AGENT at its right end (before, + AGENT dropped to a row of its own beside a long name: three rows). Up
+   to 900 px (a tablet, a phone), three rows: the name and ⚙, pop-out, bell; then the room's doors, + INVITE, + AGENT and
+   the members button, each with its word; then the switch. The name's box starts from 0 wide and takes what the
+   controls leave (it ends in "…", its title holds it whole), so a long name never pushes a control down a row. The
+   breaks between rows are ::before and ::after (4 px tall: the gap). Only where the switch is drawn: a DM or a table
+   has none. The door's own order and popover: RoomAgents.css. On a short screen from 761 px, two rows, + INVITE beside
+   + AGENT on the switch's row (the name's row is too tight for it there, and a third row costs the feed). */
+@media (max-width: 1280px) {
+  .roomhead.with-tabs { flex-wrap: wrap; row-gap: 0; }
+  .roomhead.with-tabs:has(> .room-tabs)::after { content: ""; order: 10; flex-basis: 100%; height: 4px; }
+  .roomhead.with-tabs:has(> .room-tabs) > .head-title { flex: 1 1 0; }
+  .roomhead.with-tabs:has(> .room-tabs) > .head-spacer { display: none; }
+  .roomhead.with-tabs .room-tabs { order: 11; flex: 0 1 auto; min-width: 0; }
+  .roomhead.with-tabs:has(> .room-tabs) > .ra-door { margin-left: auto; }
+}
+@media (max-width: 900px) and (min-height: 501px), (max-width: 760px) {
+  .roomhead.with-tabs:has(> .room-tabs) { position: relative; }
+  .roomhead.with-tabs:has(> .room-tabs)::before { content: ""; order: 8; flex-basis: 100%; height: 4px; }
+  .roomhead.with-tabs:has(> .room-tabs) > :is(.invite-wrap, .ra-door, .members-btn) { order: 9; }
+  .roomhead.with-tabs:has(> .room-tabs) > .ra-door { margin-left: 0; }
+  /* + INVITE's popover hangs from the header (it sat on the button's right edge, now near the left of the screen). */
+  .roomhead.with-tabs:has(> .room-tabs) > .invite-wrap { position: static; }
+  .roomhead.with-tabs:has(> .room-tabs) .invite-pop { position: absolute; top: 100%; left: 8px; right: 8px; width: auto; max-width: 340px; }
+}
+/* The second row costs a short screen its feed under a long draft (room-page.mjs UX 12 wants 100 px of feed at 844x390
+   with a 13-line draft): the header's padding tightens and the message box grows to a quarter of the screen, not 30%. */
+@media (max-width: 1280px) and (max-height: 500px) and (min-width: 761px) {
+  .roomhead.with-tabs:has(> .room-tabs) { padding-top: 4px; padding-bottom: 4px; }
+  .roomhead.with-tabs:has(> .room-tabs) > .invite-wrap { order: 12; margin-left: auto; }
+  .roomhead.with-tabs:has(> .room-tabs) > .ra-door { margin-left: 0; }
+  .app .compose textarea { max-height: min(200px, 25dvh); }
 }
 @media (max-width: 760px) {
   .boardview .board-page { padding: 12px; }

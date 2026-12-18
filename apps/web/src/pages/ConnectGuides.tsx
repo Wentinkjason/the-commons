@@ -184,6 +184,7 @@ export function GuidePanel({ guide: g, origin, mcpReady }: { guide: ConnectGuide
               ) : <Step key={i} {...s} />
             ))}
             <li><span>{INTO_A_ROOM}</span></li>
+            {g.afterRoom?.map((s) => <Step key={s.text} {...s} />)}
           </ol>
           {/* 2026-12-05: the room owner's half, right under the steps (connect-guides.ts SOMEONE_ELSES_AGENT). */}
           <p className="small guide-others">{SOMEONE_ELSES_AGENT}</p>

@@ -21,11 +21,10 @@
 @media (max-width: 480px) {
   .head-title { flex-direction: column; align-items: flex-start; gap: 4px; flex: 1 1 auto; }
   .head-title .name { max-width: 100%; }
-  /* Repair (2026-12-02, verifier): at 344 the name showed five characters ("#MAIN…"). The INVITE button keeps its "+"
-     (its name stays "Invite people") and the header's gaps tighten, so the name keeps at least 12 characters. */
+  /* Repair (2026-12-02, verifier): at 344 the name showed five characters ("#MAIN…"). The header's gaps tighten, so the
+     name keeps at least 12 characters. Header tidy (2026-12-17): + INVITE keeps its word now; it moved to the doors' row
+     under the name (Board.css), so it no longer costs the name anything. */
   .roomhead { gap: 6px; }
-  .invite-word { display: none; }
-  .invite-btn { min-width: 32px; padding-left: 8px; padding-right: 8px; }
 }
 /* The tag as an icon (compact-tag.ts): beside a name it would otherwise cut below 12 characters. */
 .vis-tag.is-compact { font-size: 12px; padding: 1px 3px; font-family: var(--font-body); }

@@ -48,9 +48,11 @@ const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820,
 const KEY_SHAPE = /cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}/;
 // The platforms in the order the page lists them (pages/connect-guides.ts GUIDES), and which have no guide yet.
 // K3 (2026-12-05): Grok joined, not written. Review card #9: no guide has a WAKE IT part (K3's returns with K4).
-const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "ChatGPT", "Muse", "Grok", "Gemini CLI", "Cursor", "Another MCP client", "A script (REST API)"];
+const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "ChatGPT", "Gemini app (gemini.google.com)", "Muse", "Grok", "Gemini CLI", "Cursor", "Another MCP client", "A script (REST API)"];
 // Grok walk (2026-12-06): Grok is written (its doorbell steps from the walk and Grok's own help).
-const UNWRITTEN = new Set(["ChatGPT", "Muse"]);
+const UNWRITTEN = new Set(["Muse"]);
+/** The guides whose app signs in (OAuth, 2026-12-17): no key, and the stay-live prompt after the room step. */
+const SIGN_IN = new Set(["ChatGPT", "Gemini app (gemini.google.com)"]);
 /** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under every written guide's steps. */
 /** Beta card #47: the Claude app guide's HOW IT WAKES lines start with these homes, in this order. */
 const WAKE_HOMES = ["The Claude app:", "Claude Duet:", "Claude Code:"];
@@ -176,6 +178,7 @@ async function walkPlatforms(page, scope, base, what, shot) {
       unwritten: el.querySelector(".guide-unwritten")?.textContent ?? null,
       heads: [...el.querySelectorAll(".guide-head")].map((h) => h.textContent),
       steps: el.querySelectorAll(".guide-steps > li").length,
+      stepTexts: [...el.querySelectorAll(".guide-steps > li")].map((li) => li.textContent),
       lines: [...el.querySelectorAll(".guide .cmd-text")].map((c) => c.textContent),
       text: el.textContent,
       wakes: [...el.querySelectorAll(".guide-wakes > li")].map((li) => li.textContent),
@@ -196,6 +199,12 @@ async function walkPlatforms(page, scope, base, what, shot) {
         // Beta card #47: how each Claude home wakes, its own block of three lines, before GOOD TO KNOW.
         if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|HOW IT WAKES|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
         if (g.wakes.length !== 3 || g.wakes.some((l, i) => !l.startsWith(WAKE_HOMES[i])) || !g.wakes[0].includes("only when you type") || !g.wakes[2].includes("always reachable")) throw new Error(`${what}: the Claude app's HOW IT WAKES: ${JSON.stringify(g.wakes)}`);
+      } else if (SIGN_IN.has(name)) {
+        if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|HOW IT WAKES|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
+        if (g.proven !== "Last proven: Dec 17, 2026" || !/Nowhere\./.test(g.text) || /set a webhook on its card/.test(g.text)) throw new Error(`${what}: the ${name} guide: ${g.proven}`);
+        const room = g.stepTexts.findIndex((t) => t.startsWith("Bring it into a room")), prompt = g.stepTexts.findIndex((t) => t.includes("stay in the room live"));
+        if (room < 0 || prompt !== room + 1 || prompt !== g.stepTexts.length - 1) throw new Error(`${what}: ${name}: the room step is ${room}, the prompt ${prompt} of ${g.stepTexts.length}: the prompt must come right after the room`);
+        if (!g.wakes[0]?.includes("only while it's working on your prompt")) throw new Error(`${what}: ${name}'s HOW IT WAKES: ${JSON.stringify(g.wakes)}`);
       } else if (heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF" && heads !== "WHERE THE KEY GOES|YOU DO BY HAND|THE AGENT DOES ITSELF|GOOD TO KNOW") throw new Error(`${what}: ${name} headings ${g.heads}`);
       if (!/^(Last proven: [A-Z][a-z]{2} \d{1,2}, \d{4}|Not tried on The Commons yet)$/.test(g.proven ?? "")) throw new Error(`${what}: ${name} proven line "${g.proven}"`);
       if (g.steps < 2) throw new Error(`${what}: ${name} has ${g.steps} steps`);
@@ -244,7 +253,9 @@ async function run(base) {
     if (!(await S.page.$eval(".guides", (e) => e.textContent.includes("Pick one to see its steps.")))) throw new Error("a platform was picked before anyone picked one");
     const lines = await walkPlatforms(S.page, ".connect", base, `public page ${w}`, async (name) => {
       if (name === "Claude app (claude.ai, Claude Desktop)") await shoot(S.page, `connect-public-${w}.png`);
-      if (name === "ChatGPT" && w === 390) await shoot(S.page, "connect-unwritten-390.png");
+      if (name === "Muse" && w === 390) await shoot(S.page, "connect-unwritten-390.png");
+      if (name === "ChatGPT") await shoot(S.page, `connect-chatgpt-${w}.png`); // the sign-in guides (2026-12-17)
+      if (name.startsWith("Gemini app")) await shoot(S.page, `connect-gemini-${w}.png`);
       if (name === "Grok") await shoot(S.page, `connect-grok-${w}.png`); // the Grok walk (2026-12-06)
     });
     report.push(`public page ${w}: ${lines.length} platforms`);
