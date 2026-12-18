@@ -33,6 +33,29 @@
 .spine-flag { position: absolute; top: 4px; right: 4px; color: var(--pink); font-size: 6px; line-height: 1; }
 .pixel-icon { display: block; flex: none; }
 
+/* UX walk card #40 (2026-12-17, "spine on short screens"): the middle never shows a scrollbar (a thin one sat over
+   GLOSSARY and LIBRARY); when it scrolls, each edge that hides an entry gets a fade and a small arrow (Spine.tsx
+   useSpineEdges sets .more-up / .more-down). The cues are sticky with a negative margin, so they take no room; the
+   scroll padding keeps an entry that keyboard focus scrolls to clear of them. */
+.spine-spaces { scrollbar-width: none; scroll-padding-block: 22px; }
+.spine-spaces::-webkit-scrollbar { display: none; }
+.spine-more { position: sticky; z-index: 1; flex: none; display: flex; justify-content: center; height: 22px;
+  color: var(--accent); cursor: pointer; visibility: hidden; }
+/* The up cue draws an edge line under the pinned entries; the down one meets CHAT's own top border. */
+.spine-more-up { top: 0; margin-bottom: -22px; align-items: flex-start; padding-top: 6px; box-shadow: inset 0 2px 0 var(--line);
+  background: linear-gradient(var(--navy) 55%, transparent); }
+.spine-more-down { bottom: 0; margin-top: -22px; align-items: flex-end; padding-bottom: 6px;
+  background: linear-gradient(transparent, var(--navy) 45%); }
+.spine-spaces.more-up .spine-more-up, .spine-spaces.more-down .spine-more-down { visibility: visible; }
+/* Below 760 px of height (a 1280 x 720 laptop shows 551): tighter rows, so the whole spine fits (each entry stays at
+   least 40 px tall, 44 on touch). Phones are untouched: their spine is the drawer's (max-width 760 below). */
+@media (min-width: 761px) and (max-height: 760px) {
+  .spine .spine-mark, .spine .spine-link, .spine .spine-me, .spine .spine-chat { min-height: 0; padding: 4px 0; gap: 3px; }
+}
+@media (min-width: 761px) and (max-height: 760px) and (pointer: coarse) {
+  .spine .spine-mark, .spine .spine-link, .spine .spine-me, .spine .spine-chat { min-height: 44px; }
+}
+
 /* The me menu. */
 .spine-foot { position: relative; flex: none; border-top: 2px solid var(--line); }
 .spine-me[aria-expanded="true"] { color: var(--cream); background: var(--panel); }

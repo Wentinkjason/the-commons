@@ -99,7 +99,9 @@
 .lib-tabs button.on { color: var(--navy); background: var(--accent); border-color: var(--accent); }
 .lib-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .lib-pane { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.lib-pane-h { color: var(--dim); }
+/* Beta card #42 (2026-12-17): the writer's labels (KIND ... BODY (MARKDOWN), PREVIEW) take the site's form label, as
+   .field > .pix in styles.css (sign-in, profile): 8 px pixel font in --dim, not 13 px cream. */
+.lib-field > .pix, .lib-pane > .lib-pane-h { font-size: 8px; color: var(--dim); }
 .lib-bodybox { min-height: 360px; resize: vertical; font: 14px/1.5 ui-monospace, Consolas, monospace; }
 .lib-pane-preview { background: var(--navy2); border: 2px solid var(--line); padding: 8px 12px; min-height: 360px; overflow: auto; }
 .lib-writer-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

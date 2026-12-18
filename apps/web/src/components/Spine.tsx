@@ -17,11 +17,15 @@
 // in only: /agents, my agents and each one's PERMISSIONS (every permission in one place). Stacked YOUR over AGENTS.
 // UX walk card #34 (2026-12-17): those pages and PROFILE are drawn in the shell now, so the spine is beside them: ME is
 // lit on /profile (MeMenu `current`), and someone else's profile hub (/u/<id>, /agent/<id>) lights PEOPLE (shellSpaceOf).
+// UX walk card #40 (2026-12-17, "spine on short screens"): below 760 px of height the rows tighten (Spaces.css) so the
+// whole spine fits a 1280 x 720 laptop's 551 px; on anything shorter its middle scrolls with no bar, and a fade with a
+// small arrow (useSpineEdges) shows at each edge that hides an entry. Checked by e2e/shell-pages.mjs's short-screen step.
 import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
-import { createContext, useContext, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { MeMenu } from "./MeMenu";
 import { CHAT_ICON, useFloatChat } from "./float-chat-context";
+import { spineEdges } from "./spine-state";
 import "./Spaces.css";
 
 /** "TC", the site mark: 16 x 12 pixels drawn in the link's colour. */
@@ -55,6 +59,10 @@ const CORNER_ICON = [
   "............",
   "............",
 ];
+
+/** The "more this way" arrows at the spine's scrolling edges (card #40): 7 x 4, drawn at twice that. */
+const MORE_UP = ["...#...", "..###..", ".#####.", "#######"];
+const MORE_DOWN = [...MORE_UP].reverse();
 
 /** YOUR AGENTS' icon (2026-12-08): a small robot's head, 12 x 12 like the others (an antenna, two eyes, a mouth). */
 const AGENTS_ICON = [
@@ -144,6 +152,31 @@ export interface SpineProps {
   onNavigate?: () => void;
 }
 
+/**
+ * The spine's scrolling middle (card #40): which of its edges hide an entry, kept current on scroll and resize, and a
+ * nudge for the arrows (a pointer convenience; keyboard focus scrolls an entry into view by itself).
+ */
+function useSpineEdges() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ up: false, down: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const next = spineEdges(el.scrollTop, el.clientHeight, el.scrollHeight);
+      setEdges((e) => (e.up === next.up && e.down === next.down ? e : next));
+    };
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => { el.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); ro?.disconnect(); };
+  }, []);
+  const nudge = (dir: 1 | -1) => ref.current?.scrollBy?.({ top: dir * 56, behavior: "smooth" });
+  return { ref, edges, nudge };
+}
+
 export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSwitch, onNavigate }: SpineProps) {
   const chat = useFloatChat(); // floating chat: CHAT at the spine's foot, inside the shell only
   const current = shellSpaceOf(pathname, me?.id);
@@ -153,6 +186,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
   const atCorner = !!cornerHref && (pathname === cornerHref || pathname.startsWith(`${cornerHref}/`));
   // YOUR AGENTS is current on /agents (not on /agents/connect, the public how-to page).
   const atAgents = pathname === "/agents";
+  const more = useSpineEdges();
   function tap(space: SpaceId, e: MouseEvent) {
     if (spineTapAction({ inDrawer, tapped: space, listSpace }) === "switch") {
       e.preventDefault();
@@ -183,7 +217,9 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
           <SpineWord label="YOUR AGENTS" />
         </Link>
       )}
-      <div className="spine-spaces">
+      <div ref={more.ref} className={`spine-spaces${more.edges.up ? " more-up" : ""}${more.edges.down ? " more-down" : ""}`}>
+        {/* Card #40: the cue at each edge that hides an entry (sticky, so it stays at the edge; takes no room). */}
+        <span className="spine-more spine-more-up" aria-hidden="true" onClick={() => more.nudge(-1)}><PixelIcon rows={MORE_UP} width={14} /></span>
         {liveSpaces().map((s) => {
           const m = marks[s.id];
           return (
@@ -207,6 +243,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
             </Link>
           );
         })}
+        <span className="spine-more spine-more-down" aria-hidden="true" onClick={() => more.nudge(1)}><PixelIcon rows={MORE_DOWN} width={14} /></span>
       </div>
       {chat && (
         // Floating chat (2026-12-04): not a space (no page of its own), so a button, not a link; it opens the chat over

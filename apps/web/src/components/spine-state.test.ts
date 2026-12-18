@@ -3,7 +3,7 @@
 // How to tell it works: `npm test -w apps/web`. What makes it stale: room addresses changing shape.
 import { describe, expect, it } from "vitest";
 import type { RoomSummary } from "@commons/shared";
-import { forgetLastRoom, LAST_ROOM_KEY, rememberRoom, roomOfPath, workHref } from "./spine-state";
+import { forgetLastRoom, LAST_ROOM_KEY, rememberRoom, roomOfPath, spineEdges, workHref } from "./spine-state";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -56,5 +56,18 @@ describe("the spine's WORK address", () => {
     forgetLastRoom(store);
     expect(m.has(LAST_ROOM_KEY)).toBe(false);
     expect(() => forgetLastRoom(undefined)).not.toThrow();
+  });
+});
+
+describe("the spine's edge cues (UX walk card #40)", () => {
+  it("show nothing when every entry fits", () => {
+    expect(spineEdges(0, 400, 400)).toEqual({ up: false, down: false });
+    expect(spineEdges(0, 400, 401)).toEqual({ up: false, down: false });
+  });
+  it("show only below at the top, both mid-way, only above at the foot", () => {
+    expect(spineEdges(0, 257, 394)).toEqual({ up: false, down: true });
+    expect(spineEdges(60, 257, 394)).toEqual({ up: true, down: true });
+    expect(spineEdges(137, 257, 394)).toEqual({ up: true, down: false });
+    expect(spineEdges(136.5, 257, 394)).toEqual({ up: true, down: false });
   });
 });

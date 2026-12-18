@@ -7,8 +7,12 @@
 // scrolling sideways and every row 44 px tall.
 // What makes it stale: rooms gaining a kind (TT1: tables never list here, SPACES-SPEC 2.3), or the room list's rows
 // changing what they show (keep the two lists saying the same things).
+// Beta card #42 (2026-12-17, UX walk 9/9): with no rooms the page shows the same empty state as Home with no rooms
+// (EmptyState, the art registry's "empty-home" place: no new art), the way TABLETOP's landing shows "empty-tables";
+// it used to be one bare line. e2e/spaces.mjs checks the picture is there.
 import { badgeText, type Me, type RoomSummary } from "@commons/shared";
 import { Link } from "react-router-dom";
+import { EmptyState } from "../home/EmptyState";
 import { DmList } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
 import { NewRoom } from "./RoomList";
@@ -34,7 +38,7 @@ export function WorkspaceView({ rooms, me, onOpenRooms, onCreateRoom }: {
       <div className="ws-body">
         <h2 className="pix ws-h">YOUR ROOMS</h2>
         {!rooms ? <p className="pix muted">LOADING…</p> : groups.length === 0 ? (
-          <p className="muted ws-empty">You're not in any rooms yet. Make one, or find a public one.</p>
+          <EmptyState place="empty-home" title="You're not in any rooms yet. Make one, or find a public one." titleClass="muted ws-empty" />
         ) : (
           <div className="ws-list">
             {groups.map((r) => (

@@ -70,6 +70,7 @@
 .paste-row { display: flex; gap: 8px; }
 .paste-input { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: var(--cream); background: var(--panel); border: 2px solid var(--line); }
 .paste-input:focus { outline: none; border-color: var(--cyan); }
+.paste-hint { margin: 0; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; } /* card #42: the example link, out of the placeholder */
 .paste-said { margin: 0; color: var(--pink); font-size: 13px; overflow-wrap: anywhere; }
 .paste-invite.in-page { max-width: 520px; }
 .paste-invite.in-home { margin: 0 0 4px; }

@@ -175,10 +175,13 @@ export function parseInviteInput(text: string): InviteInput {
   return code ? { kind: "site", code } : { kind: "none" };
 }
 
-/** The paste box's words. */
+/** The paste box's words. Beta card #42 (2026-12-17): the placeholder is short enough to show whole in the box at 344 px
+ *  (the old one, with the example link in it, was cut at "…AbC123xyz_-9, or" on a phone); the example link is the
+ *  hint line under the box. */
 export const PASTE_WORDS = Object.freeze({
   label: "Have an invite link? Paste it",
-  placeholder: "A link like …/invite/AbC123xyz_-9, or just the code",
+  placeholder: "A link, or just the code",
+  hint: "A link looks like …/invite/AbC123xyz_-9",
   go: "GO",
   none: "That doesn't look like an invite link or code. Check you copied all of it.",
   site: "That's a sign-up code for the site. Send it to someone who isn't a member yet; you're in already.",

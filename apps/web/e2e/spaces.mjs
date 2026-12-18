@@ -284,6 +284,11 @@ async function realFlow(base) {
   await A.page.click('a[data-space="work"]');
   await A.page.waitForFunction(() => location.pathname === "/workspace");
   await A.page.waitForFunction(() => document.querySelector(".workspace .ws-empty")?.textContent.includes("You're not in any rooms yet"), { timeout: T });
+  // Beta card #42 (UX walk 9/9): the empty WORKSPACE has a picture like Home's, not one bare line.
+  const wsArt = await A.page.waitForFunction(() => {
+    const img = document.querySelector('.workspace .empty-state[data-place="empty-home"] img.empty-art');
+    return img && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().width >= 100 ? img.getBoundingClientRect().width : false;
+  }, { timeout: T }).then((h) => h.jsonValue()).catch(() => { throw new Error("the empty /workspace shows no picture (Beta card #42)"); });
   await clickText(A.page, ".workspace button", "+ NEW ROOM");
   await A.page.type('.workspace input[aria-label="Room name"]', roomName);
   await clickText(A.page, ".workspace button", "CREATE");
@@ -291,7 +296,7 @@ async function realFlow(base) {
   const roomId = A.page.url().split("/r/")[1];
   links = await spineLinks(A.page);
   if (links[3].current !== "page" || links[0].current || links[1].current || links[2].current) throw new Error(`in a room, WORK isn't the current one: ${JSON.stringify(links)}`);
-  log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (${UNBUILT.length ? `no ${UNBUILT.join(", ")}` : "every space is built"}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
+  log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (${UNBUILT.length ? `no ${UNBUILT.join(", ")}` : "every space is built"}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet", with Home's empty-home picture ${Math.round(wsArt)} px wide), + NEW ROOM there made #${roomName}; WORK is current in the room`);
 
   // 2. Blake joins and posts three while Avery is on Home: WORK reads "Work, 3 unread"; WORK goes back to the room.
   await clickText(A.page, "button", "+ INVITE");

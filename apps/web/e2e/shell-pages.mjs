@@ -5,16 +5,21 @@
 // PEOPLE), the bell is in the centre's header and on screen, and nothing scrolls sideways. Then card #41: at 1280 x 551
 // + NEW AGENT is on screen on first load and the count is said once; the profile form has no SIGN OUT beside SAVE; the
 // spine's YOUR AGENTS from PEOPLE and the browser's Back land on PEOPLE again; with the tours on, a first click on + NEW
-// AGENT opens the form and no tour comes up over it.
+// AGENT opens the form and no tour comes up over it. Card #40 (the spine on short screens), drawn WITH scrollbars: at
+// 1280 x 551, 600, 680 and 720 the whole spine fits, no bar, every entry at least 32 px; at 1280 x 480 it scrolls with no
+// bar, a cue at each edge that hides an entry, Tab brings PEOPLE into view clear of the cue, a wheel scrolls it; at
+// 1440 x 900 and in the 390 x 844 drawer every row is its old 56 px and up.
 // Why: these three opened as lone pages with no spine, no bell and no ☰ ("I clicked a menu item and fell off the site").
 // How: like spaces.mjs's mock half it binds NO fixed port: `vite preview` of a mock build on a free ephemeral port
 // (never a protected one), headless Chrome on throwaway profiles, and it closes only what it started. Every failure is
 // collected, so a run on the old code still takes every shot.
 // Run:   node apps/web/e2e/shell-pages.mjs     (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: <page>-<width>.png (and <page>-<width>-drawer.png on a phone, agents-1280x551.png) in SHELL_PAGES_OUT, or
+//        SHELL_PAGES_ONLY=spine runs card #40's step alone (well under a minute after the build).
+// Output: <page>-<width>.png (and <page>-<width>-drawer.png on a phone, agents-1280x551.png,
+// spine-<w>x<h>.png, spine-1280x480-people.png) in SHELL_PAGES_OUT, or
 // a temp folder (never committed). Prints "SHELL PAGES PASS: ..." or "SHELL PAGES FAIL: ...".
 // What makes it stale: the spine's names (aria-label), .shell-head, .nbell-btn, .menu-btn, the 760 px drawer, the mock's
-// people (u_sam), or + NEW AGENT's data-tour mark.
+// people (u_sam), + NEW AGENT's data-tour mark, or .spine-spaces / .spine-more (card #40).
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,6 +36,7 @@ const CHROME = chromePath();
 const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8794, 8795, 8080, 8790, 8792, 8796]);
 const WIDTHS = [344, 390, 768, 1280, 1440];
+const ONLY = process.env.SHELL_PAGES_ONLY; // "spine": only card #40's spine step (the rest takes about two minutes)
 const browsers = [];
 const servers = [];
 const temps = [];
@@ -51,9 +57,12 @@ function freePort() {
   });
 }
 
-async function browserAt(label, viewport, tours = false) {
+async function browserAt(label, viewport, tours = false, scrollbars = false) {
   const browser = await puppeteer.launch({
     executablePath: CHROME, headless: true, userDataDir: tmp(`chrome-${label}`), commonsTours: tours,
+    // Card #40: headless Chrome hides every scrollbar unless asked (puppeteer's --hide-scrollbars), so the spine check
+    // draws them, as a laptop does.
+    ...(scrollbars ? { ignoreDefaultArgs: ["--hide-scrollbars"] } : {}),
     args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions"], defaultViewport: viewport,
   });
   browsers.push(browser);
@@ -85,6 +94,53 @@ const shellState = (page) => page.evaluate(() => {
     .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} ${el.scrollWidth}>${el.clientWidth}`);
   return { spine: !!spine, spineShown: onScreen(spine), lit, bell: !!bell, bellInHead: !!bell?.closest("main header"), menu: !!menu, wide, path: location.pathname };
 });
+
+/**
+ * Card #40: the spine's boxes right now. Every entry (link or button) with its box; the scrolling middle's scrollbar
+ * width (offsetWidth - clientWidth, 0 when no bar takes room) and what scrolls; each label whose box runs past the
+ * middle's client area (a scrollbar over it); each entry not fully in view and whether the cue on that edge shows.
+ */
+const spineBoxes = (page) => page.evaluate(() => {
+  const nav = document.querySelector('nav[aria-label="Spaces"]');
+  const mid = nav.querySelector(".spine-spaces");
+  const nr = nav.getBoundingClientRect();
+  const mr = mid.getBoundingClientRect();
+  const cue = (sel) => { const el = mid.querySelector(sel); return !!el && getComputedStyle(el).visibility === "visible"; };
+  const cues = { up: cue(".spine-more-up"), down: cue(".spine-more-down") };
+  const clientRight = mr.left + mid.clientLeft + mid.clientWidth;
+  const entries = [...nav.querySelectorAll("a, button")].map((el) => {
+    const r = el.getBoundingClientRect();
+    const inMid = mid.contains(el);
+    const top = inMid ? mr.top : nr.top;
+    const bottom = inMid ? mr.top + mid.clientHeight : Math.min(nr.bottom, innerHeight);
+    const word = el.querySelector(".spine-word")?.getBoundingClientRect();
+    return {
+      name: el.getAttribute("aria-label"), height: Math.round(r.height), inMid,
+      hiddenAbove: r.top < top - 0.5, hiddenBelow: r.bottom > bottom + 0.5,
+      // How far the label runs past the middle's client area's right edge: under a scrollbar, or past the column.
+      labelPast: inMid && word ? Math.max(0, Math.round((word.right - clientRight) * 10) / 10) : 0,
+    };
+  });
+  return { bar: mid.offsetWidth - mid.clientWidth, scrolls: mid.scrollHeight > mid.clientHeight + 1, scrollTop: mid.scrollTop, cues, entries };
+});
+
+/** Card #40's rules on one reading: no bar, no label under one, every entry in view or its edge's cue showing. */
+function spineRules(at, s, { mustFit, labelsInside = true }) {
+  if (s.bar > 0) fail(`${at}: the spine's middle draws a ${s.bar} px scrollbar`);
+  for (const e of s.entries) {
+    if (e.labelPast > 0.5) {
+      if (labelsInside) fail(`${at}: ${e.name}'s label runs ${e.labelPast} px past the middle's edge (${s.bar ? "under the scrollbar" : "past the column"})`);
+      else log(`${at}: note, ${e.name}'s label runs ${e.labelPast} px past the column (as before card #40)`);
+    }
+    if (e.height < 32) fail(`${at}: ${e.name} is ${e.height} px tall (want at least 32)`);
+    if (e.hiddenAbove && !s.cues.up) fail(`${at}: ${e.name} is cut at the top with no cue`);
+    if (e.hiddenBelow && !s.cues.down) fail(`${at}: ${e.name} is cut at the foot with no cue`);
+  }
+  if (!s.scrolls && (s.cues.up || s.cues.down)) fail(`${at}: a "more" cue shows though nothing scrolls`);
+  if (mustFit && (s.scrolls || s.entries.some((e) => e.hiddenAbove || e.hiddenBelow))) {
+    fail(`${at}: the spine doesn't fit (cut: ${s.entries.filter((e) => e.hiddenAbove || e.hiddenBelow).map((e) => e.name).join(", ") || "none, but it scrolls"})`);
+  }
+}
 
 async function checkPage(base, w, name, path, ready, wantLit) {
   const { page, errors } = await browserAt(`${name}-${w}`, { width: w, height: 900 });
@@ -140,8 +196,86 @@ async function main() {
     ["corner", `/u/${me}`, ".profile-name", /^Your corner$/],
     ["other", "/u/u_sam", ".profile-name", /^People/],
   ];
-  for (const w of WIDTHS) for (const [name, path, ready, lit] of pages) await checkPage(base, w, name, path, ready, lit);
-  log(`five widths x four pages checked (${problems.length} problems so far)`);
+  if (ONLY !== "spine") {
+    for (const w of WIDTHS) for (const [name, path, ready, lit] of pages) await checkPage(base, w, name, path, ready, lit);
+    log(`five widths x four pages checked (${problems.length} problems so far)`);
+  }
+
+  // Card #40 (UX walk 7/9, 2026-12-17): the spine on short screens, scrollbars drawn as on a laptop. From 551 (a 1280 x
+  // 720 laptop) to 720 px of height the whole spine fits, no bar, every entry at least 32 px; at 480 it scrolls, with no
+  // bar, a cue at each edge that hides an entry, keyboard focus bringing PEOPLE into view clear of the cue, and a wheel
+  // over it scrolling. At 1440 x 900 and in a phone's drawer (390 x 844) nothing changed: the rows' old heights.
+  {
+    const { page, errors } = await browserAt("spine", { width: 1280, height: 551 }, false, true);
+    for (const h of [551, 600, 680, 720]) {
+      await page.setViewport({ width: 1280, height: h });
+      await gotoReady(page, `${base}/`);
+      await settled(page, 'nav[aria-label="Spaces"]');
+      await page.screenshot({ path: join(outDir, `spine-1280x${h}.png`) });
+      const s = await spineBoxes(page);
+      log(`spine 1280x${h}: bar ${s.bar}, scrolls ${s.scrolls}, heights ${s.entries.map((e) => e.height).join("/")}`);
+      spineRules(`spine 1280x${h}`, s, { mustFit: true });
+    }
+    // Shorter than the tightened spine: the fallback.
+    await page.setViewport({ width: 1280, height: 480 });
+    await gotoReady(page, `${base}/`);
+    await settled(page, 'nav[aria-label="Spaces"]');
+    await page.screenshot({ path: join(outDir, "spine-1280x480.png") });
+    const top = await spineBoxes(page);
+    log(`spine 1280x480: bar ${top.bar}, scrolls ${top.scrolls}, cues ${JSON.stringify(top.cues)}`);
+    spineRules("spine 1280x480 (top)", top, { mustFit: false });
+    if (!top.scrolls) log("spine 1280x480: fits, so the fallback isn't exercised here");
+    else {
+      if (top.cues.up || !top.cues.down) fail(`spine 1280x480: at the top, want only the foot's cue (${JSON.stringify(top.cues)})`);
+      // Keyboard: Tab from HOME to PEOPLE (the middle's last entry); focus must bring it into view, clear of the cue.
+      await page.focus("a.spine-mark");
+      let onPeople = false;
+      for (let i = 0; i < 12 && !onPeople; i++) {
+        await page.keyboard.press("Tab");
+        onPeople = await page.evaluate(() => document.activeElement?.getAttribute("data-space") === "people");
+      }
+      await sleep(400);
+      const kb = await page.evaluate(() => {
+        const mid = document.querySelector(".spine-spaces");
+        const a = document.activeElement.getBoundingClientRect();
+        const m = mid.getBoundingClientRect();
+        const cue = mid.querySelector(".spine-more-down");
+        const c = cue && getComputedStyle(cue).visibility === "visible" ? cue.getBoundingClientRect() : null;
+        return { inView: a.top >= m.top - 0.5 && a.bottom <= m.top + mid.clientHeight + 0.5, underCue: !!c && a.bottom > c.top + 0.5 };
+      });
+      await page.screenshot({ path: join(outDir, "spine-1280x480-people.png") });
+      if (!onPeople) fail("spine 1280x480: Tab never reached PEOPLE");
+      else if (!kb.inView || kb.underCue) fail(`spine 1280x480: focused PEOPLE isn't fully in view and clear of the cue (${JSON.stringify(kb)})`);
+      const end = await spineBoxes(page);
+      spineRules("spine 1280x480 (focused PEOPLE)", end, { mustFit: false });
+      if (!end.cues.up) fail("spine 1280x480: scrolled to the foot with no cue at the top");
+      // A wheel over the middle scrolls it back.
+      const box = await page.$eval(".spine-spaces", (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      await page.mouse.move(box.x, box.y);
+      await page.mouse.wheel({ deltaY: -400 });
+      await sleep(400);
+      const wheeled = await spineBoxes(page);
+      if (wheeled.scrollTop >= end.scrollTop) fail(`spine 1280x480: a wheel over the spine didn't scroll it (${end.scrollTop} -> ${wheeled.scrollTop})`);
+    }
+    // Tall and phone: the old rows.
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      await page.setViewport({ width: w, height: h });
+      await gotoReady(page, `${base}/`);
+      await settled(page, "main");
+      if (w <= 760) { await page.click("main .menu-btn"); await sleep(300); }
+      await page.screenshot({ path: join(outDir, `spine-${w}x${h}.png`) });
+      const s = await spineBoxes(page);
+      log(`spine ${w}x${h}: heights ${s.entries.map((e) => e.height).join("/")}`);
+      const short = s.entries.filter((e) => e.height < 56);
+      if (short.length) fail(`spine ${w}x${h}: rows changed (${short.map((e) => `${e.name} ${e.height}`).join(", ")}; want 56 and up)`);
+      // The phone's 56 px drawer column is card #40's "nothing changes" side: its label widths are logged, not judged.
+      spineRules(`spine ${w}x${h}`, s, { mustFit: false, labelsInside: w > 760 });
+    }
+    const errs = errors.filter((e) => !/401|favicon/.test(e));
+    if (errs.length) fail(`spine: browser errors ${errs.join(" | ")}`);
+    await page.browser().close();
+  }
+  if (ONLY === "spine") return;
 
   // Card #41 at a short laptop screen.
   {
@@ -191,7 +325,8 @@ let failed = false;
 try {
   await main();
   if (problems.length) throw new Error(`${problems.length} problems:\n  ${problems.join("\n  ")}`);
-  console.log(`SHELL PAGES PASS: PROFILE, YOUR AGENTS, my Corner and someone else's in the shell at ${WIDTHS.join(", ")} px (spine, lit item, bell, ☰ on a phone, no sideways scroll); + NEW AGENT on screen at 1280x551, the count once, no SIGN OUT by SAVE, Back to PEOPLE, no tour over the first click (shots in ${outDir})`);
+  if (ONLY === "spine") console.log(`SHELL PAGES PASS (spine step only): the spine fits at 1280 x 551 to 720 with no scrollbar, rows at least 32 px; at 480 no bar, the edge cues, focus and the wheel; 1440 x 900 and 390 x 844 unchanged (shots in ${outDir})`);
+  else console.log(`SHELL PAGES PASS: the spine on short screens (card #40); PROFILE, YOUR AGENTS, my Corner and someone else's in the shell at ${WIDTHS.join(", ")} px (spine, lit item, bell, ☰ on a phone, no sideways scroll); + NEW AGENT on screen at 1280x551, the count once, no SIGN OUT by SAVE, Back to PEOPLE, no tour over the first click (shots in ${outDir})`);
 } catch (e) {
   failed = true;
   console.error("SHELL PAGES FAIL:", e instanceof Error ? e.message : e, `(shots in ${outDir})`);

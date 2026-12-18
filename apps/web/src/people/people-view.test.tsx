@@ -153,6 +153,17 @@ describe("the paste box", () => {
     expect(path).toBe("/");
     expect(document.querySelector(".paste-said")!.textContent).toBe(PASTE_WORDS.none);
   });
+  it("keeps a short placeholder and gives the example link its own line under the box (Beta card #42)", async () => {
+    await draw(<PasteInvite />, "/");
+    const input = document.querySelector<HTMLInputElement>(".paste-input")!;
+    expect(input.placeholder).toBe(PASTE_WORDS.placeholder);
+    expect(PASTE_WORDS.placeholder.length).toBeLessThanOrEqual(28); // shows whole in the box at 344 px (e2e/people.mjs measures it)
+    expect(PASTE_WORDS.placeholder).not.toContain("/invite/");
+    const hint = document.getElementById(input.getAttribute("aria-describedby")!)!;
+    expect(hint.className).toBe("paste-hint");
+    expect(hint.textContent).toBe(PASTE_WORDS.hint);
+    expect(hint.textContent).toContain("/invite/");
+  });
 });
 
 describe("the bell: JOIN / NO THANKS", () => {

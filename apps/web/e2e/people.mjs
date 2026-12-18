@@ -259,16 +259,29 @@ async function main() {
     const second = await call(R.page, "POST", "rooms", { name: "workbench", visibility: "private" });
     const link = await call(R.page, "POST", `rooms/${second.json.id}/invites`, {});
     if (link.status !== 201) throw new Error(`link: ${link.status}`);
-    await M.page.setViewport({ width: 390, height: 844 });
-    await gotoReady(M.page, `${base}/`);
-    await M.page.waitForSelector(".paste-invite.in-home .paste-input");
+    // Beta card #42 (UX walk 9/9): the empty box's placeholder shows whole on a phone (it was cut at "…AbC123xyz_-9, or").
+    const placeholderFits = [];
+    for (const width of [344, 390]) {
+      await M.page.setViewport({ width, height: 844 });
+      await gotoReady(M.page, `${base}/`);
+      await M.page.waitForSelector(".paste-invite.in-home .paste-input");
+      await M.page.evaluate(() => document.fonts?.ready);
+      const p = await M.page.$eval(".paste-invite.in-home .paste-input", (i) => {
+        const cs = getComputedStyle(i);
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        return { text: i.placeholder, need: ctx.measureText(i.placeholder).width, room: i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) };
+      });
+      if (!p.text || p.need > p.room) throw new Error(`the paste box's placeholder is cut at ${width}: "${p.text}" needs ${Math.ceil(p.need)} px, the box has ${Math.floor(p.room)}`);
+      placeholderFits.push(`${width}: ${Math.ceil(p.need)} of ${Math.floor(p.room)} px`);
+    }
     await M.page.type(".paste-invite.in-home .paste-input", `see you there: ${base}/invite/${link.json.code}`);
     await fits(M.page, "the paste box at 390", [".paste-invite.in-home .paste-input", ".paste-invite.in-home button[type=submit]"]);
     await M.page.screenshot({ path: join(outDir, "paste-home-390.png") });
     await M.page.click(".paste-invite.in-home button[type=submit]");
     await M.page.waitForFunction((c) => location.pathname === `/invite/${c}`, { timeout: T }, link.json.code);
     await M.page.waitForFunction(() => document.body.textContent.toLowerCase().includes("workbench"), { timeout: T }); // the join page names the room (in capitals)
-    log("6: a link pasted into the home page's box went to its join page");
+    log(`6: the home page's paste box shows its whole placeholder (${placeholderFits.join(", ")}); a link pasted into it went to its join page`);
 
     const errs = [...M.errors.map((e) => `M ${e}`), ...R.errors.map((e) => `R ${e}`)]
       .filter((e) => !/401 \(Unauthorized\)|403 \(Forbidden\)|404 \(Not Found\)|409 \(Conflict\)/.test(e));

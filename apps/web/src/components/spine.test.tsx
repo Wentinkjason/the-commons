@@ -106,6 +106,18 @@ describe("the spine", () => {
     }
   });
 
+  it("card #40: the middle holds a hidden-from-readers cue at each edge, off while nothing scrolls; links only in between", () => {
+    mount("/");
+    const mid = q(".spine-spaces")!;
+    const cues = [...mid.querySelectorAll(".spine-more")];
+    expect(cues.map((c) => c.classList.contains("spine-more-up"))).toEqual([true, false]);
+    expect(cues.every((c) => c.getAttribute("aria-hidden") === "true" && c.querySelector("svg"))).toBe(true);
+    expect(mid.firstElementChild).toBe(cues[0]);
+    expect(mid.lastElementChild).toBe(cues[1]);
+    // jsdom lays nothing out (every height 0), so nothing scrolls and neither cue is on.
+    expect(mid.classList.contains("more-up") || mid.classList.contains("more-down")).toBe(false);
+  });
+
   it("G2: GAMES is current on /games, NEW GAME and a match's page", () => {
     for (const path of ["/games", "/games/new", "/games/m/R3NM4TCH"]) {
       mount(path);

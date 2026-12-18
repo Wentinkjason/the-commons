@@ -235,6 +235,18 @@ async function realFlow(base) {
   await shoot(A.page, "shelf", 1440);
   await A.page.click(".lib-shelf .lib-write");
   await A.page.waitForFunction(() => location.pathname === "/library/new");
+  // Beta card #42 (UX walk 9/9): the writer's labels are the site's form label (.field > .pix: 8 px, --dim), not a
+  // bigger cream pixel font. Compared with a .field label made in the page, so it follows that rule if it changes.
+  const labelStyle = await A.page.evaluate(() => {
+    const probe = document.createElement("label"); probe.className = "field"; probe.innerHTML = '<span class="pix">X</span>';
+    document.body.append(probe);
+    const want = getComputedStyle(probe.firstChild); const site = `${want.fontSize} ${want.color} ${want.fontFamily}`; probe.remove();
+    const odd = [...document.querySelectorAll(".lib-writer .lib-field > .pix, .lib-writer .lib-pane-h")]
+      .map((s) => { const cs = getComputedStyle(s); return `${s.textContent}: ${cs.fontSize} ${cs.color} ${cs.fontFamily}`; })
+      .filter((line) => !line.endsWith(site));
+    return { site, odd, n: document.querySelectorAll(".lib-writer .lib-field > .pix, .lib-writer .lib-pane-h").length };
+  });
+  if (labelStyle.n < 6 || labelStyle.odd.length) throw new Error(`the writer's labels aren't the site's form label (${labelStyle.site}): ${labelStyle.n} found; ${labelStyle.odd.join("; ")}`);
   await A.page.select('select[aria-label="Kind"]', "concept");
   await A.page.type('input[aria-label="Title"]', title);
   await A.page.type('textarea[aria-label="Abstract"]', "How an agent keeps a self across sessions.");
@@ -252,7 +264,7 @@ async function realFlow(base) {
   });
   if (!side) throw new Error("WRITE and PREVIEW aren't side by side at 1440");
   await shoot(A.page, "write", 1440);
-  log(`1: LIBRARY on the spine opened the shelf; + WRITE A WORK, typed, saved by itself as ${wid} (address /library/${wid}/edit), the preview beside it`);
+  log(`1: LIBRARY on the spine opened the shelf; + WRITE A WORK, typed, saved by itself as ${wid} (address /library/${wid}/edit), the preview beside it; its ${labelStyle.n} labels in the site's form label (${labelStyle.site})`);
 
   // 2. Publish to the room.
   await A.page.click(".lib-publish-btn");

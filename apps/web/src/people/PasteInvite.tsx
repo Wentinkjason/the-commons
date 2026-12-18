@@ -3,6 +3,8 @@
 // JOIN. A site sign-up code (for people who aren't members yet) says so instead (people-rules.ts pasteAction).
 // Why: the owner: "and have a place to actually paste the link". Before, a link worked only typed into the address bar.
 // How to tell it works: people/people-view.test.tsx (paste a link, a code, junk); people-rules.test.ts; e2e/people.mjs.
+// Beta card #42 (2026-12-17): the placeholder is short ("A link, or just the code") so it shows whole at 344 px; the
+// example link moved to the hint line under the box (.paste-hint), which the input names with aria-describedby.
 // What makes it stale: the join page's address (/invite/:code) or a code's shape changing (packages/shared people.ts).
 import { PASTE_WORDS } from "@commons/shared";
 import { useId, useState, type FormEvent } from "react";
@@ -27,9 +29,10 @@ export function PasteInvite({ className = "" }: { className?: string }) {
       <label htmlFor={id} className="paste-label">{PASTE_WORDS.label}</label>
       <div className="paste-row">
         <input id={id} className="paste-input" value={text} placeholder={PASTE_WORDS.placeholder} autoComplete="off" spellCheck={false}
-          onChange={(e) => { setText(e.target.value); setSaid(undefined); }} />
+          aria-describedby={`${id}-hint`} onChange={(e) => { setText(e.target.value); setSaid(undefined); }} />
         <button type="submit" className="btn pix" disabled={!text.trim()}>{PASTE_WORDS.go}</button>
       </div>
+      <p id={`${id}-hint`} className="paste-hint">{PASTE_WORDS.hint}</p>
       {said && <p className="paste-said" role="alert">{said}</p>}
     </form>
   );

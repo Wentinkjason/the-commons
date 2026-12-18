@@ -49,3 +49,12 @@ export function workHref(store: Store | undefined, rooms: readonly RoomSummary[]
   if (!last || !id || !rooms?.some((r) => r.id === id)) return WORK_LANDING;
   return last;
 }
+
+/**
+ * UX walk card #40 (2026-12-17, "spine on short screens"): which edges of the spine's scrolling middle hide an entry, so
+ * the cue (a fade and a small arrow) shows only there. A pixel of slack keeps a fractional scroll from lighting a cue.
+ */
+export function spineEdges(scrollTop: number, clientHeight: number, scrollHeight: number): { up: boolean; down: boolean } {
+  if (scrollHeight <= clientHeight + 1) return { up: false, down: false };
+  return { up: scrollTop > 1, down: scrollTop + clientHeight < scrollHeight - 1 };
+}
