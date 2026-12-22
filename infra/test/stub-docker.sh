@@ -2,8 +2,10 @@
 # What: a stand-in for `docker`, for infra/test/*.test.sh only (copied into a temp bin folder as `docker`).
 # It records every call in $STUB_LOG and answers the calls the box scripts make:
 #   docker compose ... ps --status running --services   -> $STUB_SERVICES (default "postgres api")
-#   docker compose ... exec -T postgres pg_dump ...      -> a few fake dump bytes
-#   docker compose ... exec -T postgres pg_restore ...   -> reads stdin; --list prints one TABLE DATA line
+#   docker compose ... exec -T postgres pg_dump ...      -> a few fake dump bytes, or $STUB_DUMP_FILE's
+#   docker compose ... exec -T postgres pg_restore ...   -> reads stdin (into $STUB_RESTORE_COPY for a restore, when set;
+#                                                           --list stops after $STUB_LIST_HEAD bytes, when set); --list
+#                                                           prints one TABLE DATA line
 #   docker compose ... exec -T api sh -c ...              -> $STUB_FILES_ENABLED (the running API's FILES_ENABLED)
 #   docker info -f '{{.DockerRootDir}}'                   -> $STUB_DOCKER_ROOT
 #   docker run ... commons-prod-api ...                   -> $STUB_API_IDS (default "<my uid> <my gid>")
@@ -36,8 +38,16 @@ if [ "${1:-}" = compose ]; then
       [ "$1" = -T ] && shift
       svc="$1"; shift
       case "$svc:$1" in
-        postgres:pg_dump) printf 'PGDMP fake dump %s\n' "$RANDOM$RANDOM" ;;
-        postgres:pg_restore) cat > /dev/null; case "$*" in *--list*) echo "215; 0 16390 TABLE DATA public users commons" ;; esac ;;
+        # STUB_DUMP_FILE: pg_dump prints that file's bytes (infra/test/dump-crypt.test.sh compares them after a seal).
+        postgres:pg_dump) if [ -n "${STUB_DUMP_FILE:-}" ]; then cat -- "$STUB_DUMP_FILE"; else printf 'PGDMP fake dump %s\n' "$RANDOM$RANDOM"; fi ;;
+        # A restore (not --list) copies what it was given to STUB_RESTORE_COPY when set. STUB_LIST_HEAD: --list reads only
+        # that many bytes and stops, as the real one stops after the table of contents (its feeder then gets SIGPIPE).
+        postgres:pg_restore)
+          case "$*" in
+            *--list*) if [ -n "${STUB_LIST_HEAD:-}" ]; then head -c "$STUB_LIST_HEAD" > /dev/null; else cat > /dev/null; fi
+              echo "215; 0 16390 TABLE DATA public users commons" ;;
+            *) if [ -n "${STUB_RESTORE_COPY:-}" ] && [ "${*: -1}" != --file=/dev/null ]; then cat > "$STUB_RESTORE_COPY"; else cat > /dev/null; fi ;;
+          esac ;;
         postgres:pg_isready) ;;
         postgres:psql)
           # The SQL is the last argument. STUB_PSQL_FAIL (a grep -E pattern) makes matching statements fail;

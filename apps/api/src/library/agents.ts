@@ -4,7 +4,9 @@
 // create_work, save_draft and publish_work are createWork, saveDraft and publishWork (library/service.ts) with their
 // answers slimmed (agentWork: no whole bodies, the body's size and block count instead); list_my_works is listWorks'
 // `mine` list with the agent's own Library setting; add_note and write_review are addNote or replyToNote, addReview or
-// replyToReview (library/notes.ts), by whether the call names a block or a thread.
+// replyToReview (library/notes.ts), by whether the call names a block or a thread. Patch 1 (2026-12-22): a ninth,
+// withdraw_work, is withdrawWork (POST /works/:wid/withdraw) answered slim: the same version or whole-work tombstone,
+// the same refusals and the same `work.withdraw` audit row, and nothing more (no restore: that stays REST's).
 // Why: one implementation of every Library rule. Each tool is a call into the service its REST twin calls, so the read
 // rule (rule 3's one 404 for hidden and unknown alike), the author's rights, an agent's public publish waiting for its
 // owner (owner decision 3), the owner's notes switch, the room verbs, the buckets and the audit rows are REST's. What is
@@ -16,7 +18,8 @@
 // for a hidden id and an unknown one). Every answer carries LIBRARY_AGENT_NOTICE as `notice`.
 // How to tell it works: library/mcp.test.ts (every tool against REST's rows and words, scopes, the owner's approval,
 // the own-agent label), library/mcp-twins.test.ts (the 404 twins over MCP, byte for byte, same SQL, paired timing),
-// rooms/delete-doors.test.ts (testing/mcp.ts), library/agents-doc.test.ts (docs/AGENTS.md "Working in the Library").
+// rooms/delete-doors.test.ts (testing/mcp.ts), library/agents-doc.test.ts (docs/AGENTS.md "Working in the Library"),
+// library/withdraw-tool.test.ts (withdraw_work against its REST twin).
 // What makes it stale: a Library route's rule changing (it changes here with it, through the service), L4 ("what
 // changed": a tool of its own), mentions in notes and reviews (5.4), the /mcp body limit.
 import {
@@ -30,7 +33,7 @@ import type { Ctx, RequestMeta } from "../core/common.js";
 import type { DocStore } from "../docs/store.js";
 import { getDoc } from "../docs/service.js";
 import { isAuthor } from "./access.js";
-import { createWork, getVersion, notFound, publishWork, readable, saveDraft, workView, type DocTextReader } from "./service.js";
+import { createWork, getVersion, notFound, publishWork, readable, saveDraft, withdrawWork, workView, type DocTextReader } from "./service.js";
 import { listWorks } from "./lists.js";
 import { addNote, addReview, getAgentLibrary, listNotes, listReviews, replyToNote, replyToReview } from "./notes.js";
 
@@ -184,6 +187,13 @@ export async function publishAgentWork(
   return out.kind === "requested"
     ? { outcome: "requested", requested: out.requested, work: agentWork(out.work), ...notice }
     : { outcome: "published", work: agentWork(out.work), ...notice };
+}
+
+/** withdraw_work: POST /works/:wid/withdraw {version?, reason?} (patch 1, 2026-12-22): the work as it is now, slim, as publish_work's `work`. */
+export async function withdrawAgentWork(
+  ctx: Ctx, agent: Actor, wid: string, req: { version?: number; reason?: string }, meta: RequestMeta,
+): Promise<{ work: AgentWorkView; notice: string }> {
+  return { work: agentWork(await withdrawWork(ctx, agent, wid, req, meta)), ...notice };
 }
 
 // ---------------------------------------------------------------- add_note, write_review

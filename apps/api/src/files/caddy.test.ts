@@ -11,7 +11,8 @@
 // 2026-12-04: passes; with main's Caddyfile.prod, before the `?`, the CSP assertion fails: the site policy came back).
 // The test edits only what can't run off the box, each asserted to happen exactly once: the global block (no ACME
 // email, no admin endpoint, no automatic HTTPS), the site address (plain http on a free port), the upstream (the test
-// API's port) and the web root (a temp folder). The header block and the routes are the file's own.
+// API's port), the web root (a temp folder) and the site's tls block (TLS 1.3 only, which plain http can't carry;
+// infra/test/caddy-tls.test.sh tests it). The header block and the routes are the file's own.
 // What makes it stale: the Caddyfile's shape changing (a replacement then finds nothing and the test says so), the file
 // header set (files/serve.ts FILE_HEADERS).
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -89,6 +90,9 @@ function testCaddyfile(apiPort: number, www: string): string {
   swap(/^\{\s*\n\s*email \{\$ACME_EMAIL\}\s*\n\}/m, "{\n\tadmin off\n\tauto_https off\n}", "the global block");
   swap(/reverse_proxy api:3000/, `reverse_proxy 127.0.0.1:${apiPort}`, "the API upstream");
   swap(/root \* \/usr\/share\/caddy/, `root * ${www.replace(/\\/g, "/")}`, "the web root");
+  // 2026-12-22: the site's `tls { protocols tls1.3 }` block can't sit on a plain-http site (Caddy refuses to start).
+  // TLS has its own real-Caddy test: infra/test/caddy-tls.test.sh.
+  swap(/^\ttls \{\n\t\tprotocols tls1\.3\n\t\}\n/m, "", "the site's tls block");
   return text;
 }
 

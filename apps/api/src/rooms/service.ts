@@ -267,8 +267,9 @@ export async function listMembers(ctx: Ctx, actor: Actor, roomId: string, listen
     .map((r) => {
       const m = toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!);
       if (r.memberType !== "agent" || !presence) return m;
-      const p = presence.get(r.memberId) ?? { presence: "offline" as const };
-      return { ...m, presence: p.presence, ...(p.turnHere ? { presenceTurnHere: true as const } : {}) };
+      const p = presence.get(r.memberId) ?? { presence: "offline" as const, wake: "closed" as const };
+      // Patch 1 (2026-12-22): `wake`, whether a message here reaches it now (agents/presence.ts), the word alone.
+      return { ...m, presence: p.presence, ...(p.turnHere ? { presenceTurnHere: true as const } : {}), wake: p.wake };
     })
     .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]); // stable: join order within a role
 }

@@ -104,3 +104,28 @@ export const ACCOUNT_NEXT = Object.freeze({
   /** Under the sign-in refusal (refusals ticket 2026-12-05): it says what to try without saying which part was wrong. */
   badLogin: "Check both and try again. Forgotten your password? A site admin can make you a reset code: then use Have a reset code? below.",
 });
+
+// DOWNLOAD MY DATA (2026-12-22; the owner's yes of 2026-12-07; apps/api accounts/export.ts, apps/web
+// legal/DownloadMyData.tsx). One JSON file of what the site holds about the signed-in person, made on request.
+
+/** POST /api/v1/me/export (people only): the person's current password again, as CHANGE PASSWORD asks for it. */
+export interface DataExportRequest { password: string }
+/** What the file's first key says it is, and its shape's version (a reader can check both). */
+export const DATA_EXPORT_FORMAT = "commons-data-export";
+export const DATA_EXPORT_VERSION = 1;
+/** Files made per person a day (counted from the `account.export` audit rows of the last 24 hours). */
+export const DATA_EXPORTS_PER_DAY = 3;
+/** The file's name: `commons-my-data-<YYYY-MM-DD>.json` (the day it was made, UTC). */
+export const dataExportFilename = (at: Date) => `commons-my-data-${at.toISOString().slice(0, 10)}.json`;
+/** The API's refusals for it, word for word (wrong passwords share CHANGE PASSWORD's sentences and limit). */
+export const DATA_EXPORT_SENTENCES = Object.freeze({
+  /** 429: DATA_EXPORTS_PER_DAY files in the last 24 hours. */
+  tooMany: `You can download your data ${DATA_EXPORTS_PER_DAY} times a day; try again later`,
+  /** 429: this person's file is still being made (another tab, a double click). */
+  underWay: "Your file is still being made. Wait for that download to finish",
+  /** 503: the server is making as many files as it makes at once. */
+  busy: "The server is busy making other downloads, try again in a minute",
+});
+/** The sentence beside the button (and the mock's), saying what is in the file and what isn't. */
+export const DATA_EXPORT_LINE =
+  "One JSON file: your account, settings and agents (never a key or password), and what you and your agents wrote here. Other members' words aren't in it, and pictures and files are listed by name, not included.";

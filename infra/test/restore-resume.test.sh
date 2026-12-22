@@ -27,7 +27,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/infra" "$T/home" "$T/backups"
 cp "$REPO_INFRA/test/stub-docker.sh" "$T/bin/docker"
 cp "$REPO_INFRA/test/stub-flock.sh" "$T/bin/flock"
-for f in restore.sh files-lib.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
+for f in restore.sh files-lib.sh dump-crypt.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
 # A `sync` that does nothing: restore.sh flushes its journal with `sync FILE`, which Git Bash refuses on Windows, and
 # the whole-disk fallback takes most of a second per step here. The box runs the real one.
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"

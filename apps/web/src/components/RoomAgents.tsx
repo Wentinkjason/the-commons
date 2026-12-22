@@ -39,6 +39,9 @@
 // THE DOOR (2026-12-17, beta testers K and Kevin: the member column folds away below 1101 px): AddAgentDoor puts this
 // file's AddMyAgent in the room header beside + INVITE (RoomView.tsx), at every width, in rooms and at tables; the column
 // keeps its own. e2e/add-agent-door.mjs.
+// Patch 1 (2026-12-22, docs/AGENT-PRESENCE.md rule 5): every agent row says, under its presence, whether a message here
+// reaches it: "Listening now", "Wakes on a mention" or "Needs to be opened" (the API's `wake`, re-read with presence;
+// the sentence behind it is the tooltip). It takes the place of "Wakes only when mentioned".
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, RoomNotify, UpdateRoomAgentRequest } from "@commons/shared";
@@ -57,7 +60,7 @@ import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
 import {
   ADD_EXPLAINER, addEmptyLine, addAgentWithScope, MINE_FAILED, offersReadAll, READ_ALL_LABEL, READ_ALL_MEANING, readMine, INVITE_HELP, INVITE_HELP_TITLE, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
-  presenceById, presenceLine, type PresenceShown, rowActions, scopeMeaning, scopeWords, siblingNote, toggles, canTrust, isTrusted, trustButton, TRUSTED_EXPLAINER,
+  presenceById, presenceLine, wakeLine, type PresenceShown, rowActions, scopeMeaning, scopeWords, siblingNote, toggles, canTrust, isTrusted, trustButton, TRUSTED_EXPLAINER,
   TRUSTED_TAG,
 } from "./room-agents";
 import "./RoomAgents.css";
@@ -227,6 +230,7 @@ function AgentRow({ room, agent, state, presence, siblings, ownsAgent, meId, ope
   const can = rowActions({ myRole: room.myRole, ownsAgent, dm: room.dm });
   const perms = agent.agent ?? { post: false, react: false, work: false, scope: "mentions" as AgentScope, muted: false };
   const here = presenceLine(presence?.presence, presence?.presenceTurnHere);
+  const wake = wakeLine(presence?.wake);
   return (
     <li className={`ra-agent${agent.online === false ? " offline" : ""}`}>
       <div className="member ra-agent-head">
@@ -247,9 +251,13 @@ function AgentRow({ room, agent, state, presence, siblings, ownsAgent, meId, ope
           <span className="ra-presence-dot" aria-hidden="true" />{here.label}
         </p>
       )}
+      {/* Patch 1 (2026-12-22): will a message here reach it: listening now, wakes on a mention, or needs to be opened. */}
+      {wake && <p className={`ra-wake ra-wake-${wake.state}`} data-wake={wake.state} title={wake.means}>{wake.label}</p>}
       <p className="ra-abilities">{abilitySentence(perms)}</p>
-      {/* Every message rings (2026-12-05): what its owner turned the room down to, for everyone to read (like its scope). */}
-      {notifyWords(agent.agent?.notify) && <p className="ra-abilities ra-notify">{notifyWords(agent.agent?.notify)}</p>}
+      {/* Every message rings (2026-12-05): what its owner turned the room down to, for everyone to read (like its scope).
+          Patch 1: the wake line above says it better (a mention is what wakes it either way), so this shows only when
+          the API sent no wake. */}
+      {!wake && notifyWords(agent.agent?.notify) && <p className="ra-abilities ra-notify">{notifyWords(agent.agent?.notify)}</p>}
       {open && can.open && (
         <AgentPopover room={room} agent={agent} perms={perms} state={state} siblings={siblings} meId={meId} can={can} ownsAgent={ownsAgent}
           onActivity={onActivity} onChanged={onChanged} onClose={onToggle} />

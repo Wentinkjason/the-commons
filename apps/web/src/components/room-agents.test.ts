@@ -6,10 +6,10 @@
 // permission, or a role's say over agents changes.
 import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
-import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS } from "@commons/shared";
+import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, AGENT_WAKE, AGENT_WAKE_WORDS, PRESENCE_TURN_HERE_WORDS } from "@commons/shared";
 import {
   ADD_EXPLAINER, addEmptyLine, addAgentWithScope, MINE_FAILED, offersReadAll, READ_ALL_LABEL, READ_ALL_MEANING, readMine, AGENT_SETTINGS_DEFAULTS, INVITE_HELP, INVITE_HELP_TITLE, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
-  permissionLine, presenceById, presenceLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
+  permissionLine, presenceById, presenceLine, wakeLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
   TRUSTED_EXPLAINER, TRUSTED_TAG, canTrust, isTrusted, trustButton,
 } from "./room-agents";
 import { applyMemberUpdate } from "../live/members";
@@ -347,6 +347,28 @@ describe("presenceLine and presenceById: is it listening here", () => {
     const fresh = applyMemberUpdate([before], { ...renamed, presence: "listening_here" })[0];
     expect(fresh.presence).toBe("listening_here");
     expect(fresh, "a presence that comes without the flag drops the old flag").not.toHaveProperty("presenceTurnHere");
+  });
+});
+
+// Patch 1 (2026-12-22): the wake path, one of three plain words on every agent row.
+describe("wakeLine: will a message here reach it", () => {
+  it("three words, the first capital, each with its sentence; none, or a word the API doesn't send, draws nothing", () => {
+    expect(AGENT_WAKE.map((w) => wakeLine(w)?.label)).toEqual(["Listening now", "Wakes on a mention", "Needs to be opened"]);
+    for (const w of AGENT_WAKE) expect(wakeLine(w)).toMatchObject({ state: w, means: AGENT_WAKE_WORDS[w].means });
+    expect(wakeLine(undefined)).toBeNull();
+    expect(wakeLine("dozing" as never)).toBeNull();
+  });
+
+  it("a re-read keeps each agent's wake beside its presence; member.updated keeps the list's wake", () => {
+    const rows: RoomMember[] = [
+      { ...agentRow(), id: "a1", presence: "not_listening_here", wake: "mention" },
+      { ...agentRow(), id: "a2", presence: "offline", wake: "closed" },
+    ];
+    expect([...presenceById(rows)]).toEqual([["a1", { presence: "not_listening_here", wake: "mention" }], ["a2", { presence: "offline", wake: "closed" }]]);
+    const before: RoomMember = { ...agentRow(), presence: "offline", wake: "mention" };
+    expect(applyMemberUpdate([before], agentRow({}, "Ren 2"))[0]).toMatchObject({ name: "Ren 2", presence: "offline", wake: "mention" });
+    const fresh = applyMemberUpdate([before], { ...agentRow({}, "Ren 2"), presence: "listening_here", wake: "listening" })[0];
+    expect(fresh).toMatchObject({ presence: "listening_here", wake: "listening" });
   });
 });
 

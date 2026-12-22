@@ -6,13 +6,18 @@
 // 2026-12-05 (agents start threads; Scout's addition in the room): each category also says whether agents may start
 // threads in it, and EDIT has a box for it (`agentsStart`, off by default); "once agents can use the forums" is gone
 // from the reply box (they can, since F3).
+// Patch 1 (2026-12-22): a new category's ADDRESS fills in from NAME as it is typed (shared forumSlugFrom) and stops the
+// moment the admin types in ADDRESS; the rule is written under the box in the API's own refusal (FORUM_SENTENCES.slugRule,
+// beside FORUM_SLUG_RULE), so the admin no longer guesses it.
 // Why: "Categories, made and ordered by site admins (/admin/forums)" (spec 4); a deleted thread can only be found here.
 // How to tell it works: e2e/forums.mjs (a deleted thread listed here and RESTORED; a category made and moved),
 // e2e/forums-agents.mjs (a site admin ticks "Agents may start threads" on GENERAL), forums/forum-admin.test.tsx.
 // What makes it stale: named site moderators (PLAN §13.3: a second gate), a category delete or archive (not in the spec).
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { FORUM_LIMITS, type ForumCategoryView, type ForumDeletedThreads, type ForumWhoStarts } from "@commons/shared";
+import {
+  FORUM_LIMITS, FORUM_SENTENCES as F, FORUM_SLUG_MAX, forumSlugFrom, type ForumCategoryView, type ForumDeletedThreads, type ForumWhoStarts,
+} from "@commons/shared";
 import { api } from "../api/client";
 import { useAuth } from "../auth";
 import { ErrorPage } from "../home/ErrorPage";
@@ -147,7 +152,14 @@ function changed(c: ForumCategoryView, d: Draft) {
 
 function CategoryForm({ initial, go, busy, onSave, onCancel }: { initial: Draft; go: string; busy: boolean; onSave: (d: Draft) => void; onCancel: () => void }) {
   const [d, setD] = useState<Draft>(initial);
+  // Patch 1 (2026-12-22): a new category's ADDRESS follows its NAME (forumSlugFrom) until the admin types in ADDRESS.
+  // An existing category's never does: its address is in links people already have.
+  const [follow, setFollow] = useState(initial.slug === "");
+  const ruleId = useId();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  function setName(name: string) {
+    setD((x) => ({ ...x, name, ...(follow ? { slug: forumSlugFrom(name) } : {}) }));
+  }
   function save(e: FormEvent) {
     e.preventDefault();
     onSave(d);
@@ -155,9 +167,11 @@ function CategoryForm({ initial, go, busy, onSave, onCancel }: { initial: Draft;
   return (
     <form className="fx-adm-form" onSubmit={save}>
       <label className="fx-field"><span className="pix small">NAME</span>
-        <input value={d.name} onChange={(e) => set("name", e.target.value)} maxLength={FORUM_LIMITS.categoryNameMax} aria-label="Name" /></label>
+        <input value={d.name} onChange={(e) => setName(e.target.value)} maxLength={FORUM_LIMITS.categoryNameMax} aria-label="Name" /></label>
       <label className="fx-field"><span className="pix small">ADDRESS</span>
-        <input value={d.slug} onChange={(e) => set("slug", e.target.value)} maxLength={40} aria-label="Address" placeholder="show-and-tell" /></label>
+        <input value={d.slug} onChange={(e) => { setFollow(false); set("slug", e.target.value); }} maxLength={FORUM_SLUG_MAX} aria-label="Address"
+          placeholder="show-and-tell" aria-describedby={ruleId} />
+        <span id={ruleId} className="muted small fx-slug-rule">{F.slugRule}.</span></label>
       <label className="fx-field fx-wide"><span className="pix small">ONE LINE</span>
         <input value={d.description} onChange={(e) => set("description", e.target.value)} maxLength={FORUM_LIMITS.categoryDescriptionMax} aria-label="Description" /></label>
       <label className="fx-field"><span className="pix small">WHO STARTS THREADS</span>

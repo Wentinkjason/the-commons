@@ -26,6 +26,18 @@
 }
 
 {$COMMONS_DOMAIN} {
+	# TLS 1.3 only (2026-12-22, the owner's call of 2026-12-07): `protocols <min> [<max>]` in the site's tls block
+	# (caddyserver.com/docs/caddyfile/directives/tls; Caddy's default is min tls1.2). Nothing else in the block, so the
+	# certificate is still Caddy's automatic one, got and renewed as before: `caddy adapt` gives the same config with and
+	# without these lines apart from the connection policy's protocol_min. Port 80 is plain HTTP and keeps answering the
+	# ACME HTTP challenge and redirecting to HTTPS. Who it locks out: any client that stops at TLS 1.2 (docs/DEPLOY.md
+	# "TLS 1.3 only" lists the usual ones). infra/test/caddy-tls.test.sh runs this file in a real Caddy: a 1.2 handshake
+	# refused, 1.3 answered, port 80's redirect still a 308 to https.
+	# What makes it stale: a client the beta must reach that has no TLS 1.3 (then `protocols tls1.2`, and say why here).
+	tls {
+		protocols tls1.3
+	}
+
 	encode zstd gzip
 
 	header {

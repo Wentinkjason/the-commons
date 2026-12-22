@@ -198,7 +198,8 @@ async function eraseInPlace(ctx: Ctx, tx: Tx, userId: string, agentIds: string[]
   // Ziggy b: which invite brought them in (the invite's own count of uses stays); their "Something wrong?" reports' words.
   await tx.delete(siteInviteUses).where(eq(siteInviteUses.userId, userId));
   await tx.delete(reports).where(eq(reports.userId, userId));
-  // The addresses their actions came from (FIXES item 3 erases everyone's after 90 days; theirs go now).
+  // The addresses their actions came from: theirs go now. Everyone's go 90 days after the action (FIXES item 3), in the
+  // hourly sweep of accounts/routes.ts (audit/erase-ips.ts).
   await tx.update(auditLog).set({ ip: null }).where(by(auditLog.actorType, auditLog.actorId));
 
   await tx.update(users).set({

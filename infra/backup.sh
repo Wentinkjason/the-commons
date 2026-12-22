@@ -29,12 +29,26 @@
 #     so 14 of them cost about one folder; a purged picture leaves the last of them after 14 nights.
 #   off the box: restic backs up that snapshot and the dump in ONE snapshot (tag nightly), then forget --keep-daily 14
 #     --prune as before. With no repository it says "files are NOT backed up off this box", every night.
+# Encrypted local dumps (2026-12-22, the owner's design of 2026-12-07; infra/dump-crypt.sh): with DUMP_PUBLIC_KEY set
+# (infra/.env or the environment: the path of an age public key, age1..., whose private half lives OFF the box), the order is
+#   1. the dump and its checks, as above;   2. the files snapshot;   3. restic takes the PLAIN dump, as before (restic
+#   encrypts it itself, the off-box copy restores and dedupes as it always did);   4. the local dump is sealed into
+#   commons-<stamp>.dump.age (written as .age.partial, read back whole and checked, then renamed);   5. only then is the
+#   plain dump removed;   6. the newest $KEEP NIGHTS are kept, plain dumps and sealed ones counted together by their
+#   stamp, so the plain ones from before the key age out.
+# A failure at 2 or 3 still seals the local dump before it reports (fail()); a failure at 4 removes the .partial, keeps
+# the plain dump and says it is NOT encrypted; neither is ever "backup ok". Before sealing, the dump's own size plus
+# MIN_FREE_KB must be free (the sealed copy sits beside the plain one for a moment). With no DUMP_PUBLIC_KEY the night
+# runs as before and the line says "local: NOT encrypted" (stderr says it louder): an unencrypted backup beats none.
 set -euo pipefail
 umask 077 # dumps, markers and the log are the owner's alone
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=infra/files-lib.sh
 . "$HERE/files-lib.sh" # COMPOSE, BACKUP_DIR, FILES_SRV, FILES_LIVE, FILES_SNAPS, restic_run, in_box_sh, the box scripts
+# shellcheck source=infra/dump-crypt.sh
+. "$HERE/dump-crypt.sh" # dc_seal
+DUMP_PUBLIC_KEY="${DUMP_PUBLIC_KEY:-$(envval DUMP_PUBLIC_KEY)}"
 KEEP="${KEEP:-14}"
 MIN_FREE_KB="${MIN_FREE_KB:-2097152}" # 2 GiB
 DB=commons
@@ -43,16 +57,52 @@ FAILED_MARK="$BACKUP_DIR/BACKUP-FAILED"
 OK_MARK="$BACKUP_DIR/LAST-OK"
 
 # Every failure, named or not (set -e), ends here: the marker (in $BACKUP_DIR, or the home folder when that is the
-# problem), the line, a non-zero exit.
+# problem), the line, a non-zero exit. Once tonight's dump is checked and still waits to be sealed ($seal_pending), it
+# is sealed here first when a key is set, so a failed files snapshot or restic copy doesn't leave it plain; the words
+# say which happened.
+seal_pending=0
 fail() {
+  trap - ERR
+  set +e
   local why="$*"
   local line
+  if [ "$seal_pending" = 1 ]; then
+    seal_pending=0
+    if [ -z "$DUMP_PUBLIC_KEY" ]; then
+      why="$why; the local dump $final is NOT encrypted (no DUMP_PUBLIC_KEY)"
+    elif seal_local; then
+      why="$why; the local dump was encrypted ($final)"
+    else
+      why="$why; the local dump $final is kept NOT encrypted ($seal_why)"
+    fi
+  fi
   line="$(date -u +%Y-%m-%dT%H:%M:%SZ) backup FAILED: $why"
   { echo "$line" > "$FAILED_MARK"; } 2>/dev/null || { echo "$line" > "$HOME/commons-BACKUP-FAILED"; } 2>/dev/null || true
   echo "backup FAILED: $why" >&2
   exit 1
 }
 trap 'fail "a command failed at line $LINENO (exit $?)"' ERR
+
+# Seal tonight's dump (steps 4 and 5 in the header): room first, then dc_seal (infra/dump-crypt.sh: .age.partial, read
+# back and checked, renamed), then the plain dump removed. 0 with $final now naming the sealed file; otherwise $seal_why,
+# the plain dump kept and no .partial left (dc_seal removes its own).
+seal_why=""
+seal_local() {
+  local plain="$final" kb need
+  seal_why=""
+  kb="$(free_kb "$BACKUP_DIR")"
+  need=$(($(dc_size "$plain") / 1024 + MIN_FREE_KB))
+  if [ -z "$kb" ] || [ "$kb" -lt "$need" ]; then
+    seal_why="not enough room to write the encrypted copy beside it: ${kb:-?} KB free, needs $need KB"
+    return 1
+  fi
+  dc_seal "$plain" "$DUMP_PUBLIC_KEY" "$plain.age" || { seal_why="$dc_err"; return 1; }
+  if ! rm -f -- "$plain"; then
+    seal_why="it was sealed as $plain.age, but the plain dump couldn't be removed and is still there"
+    return 1
+  fi
+  final="$plain.age"
+}
 
 # ---- Off the box (added 2026-12-03, Jason's pick: DigitalOcean Spaces, bucket koinon-backup in SFO3, the droplet is NYC3).
 # What: after the local dump (and the files snapshot) are made, both go into an encrypted restic repository off this
@@ -118,6 +168,7 @@ if ! "${COMPOSE[@]}" exec -T postgres pg_restore --file=/dev/null < "$partial"; 
 fi
 mv "$partial" "$final"
 trap - EXIT
+seal_pending=1 # from here a failure seals the dump before it reports (fail)
 
 # Files, second (F1h): the local snapshot right after the dump, then the newest $KEEP of them kept.
 files_line="files: none (no $FILES_LIVE on this box)"
@@ -127,9 +178,14 @@ if [ "$files_here" = 1 ]; then
   files_line="files: snapshot $stamp ($got; $kept)"
 fi
 
-# Keep the newest $KEEP dumps (names sort by time).
-mapfile -t old < <(ls -1 "$BACKUP_DIR"/commons-*.dump 2>/dev/null | sort | head -n -"$KEEP")
-for f in "${old[@]}"; do rm -f -- "$f"; done
+# Keep the newest $KEEP nights (stamps sort by time). A night is commons-<stamp>.dump, commons-<stamp>.dump.age or both
+# (for a moment tonight, or after a failed seal), so plain and sealed dumps count together and the plain ones from
+# before the key age out like any other. Still before restic: a run of failed off-box nights never fills the disk.
+# A .age.partial left by a killed run goes too (tonight's own is never here: dc_seal removes it or renames it).
+night_stamps() { ls -1 "$BACKUP_DIR" 2>/dev/null | sed -nE 's/^commons-([0-9]{8}-[0-9]{6})\.dump(\.age)?$/\1/p' | sort -u; }
+mapfile -t old < <(night_stamps | head -n -"$KEEP")
+for s in "${old[@]}"; do rm -f -- "$BACKUP_DIR/commons-$s.dump" "$BACKUP_DIR/commons-$s.dump.age"; done
+rm -f -- "$BACKUP_DIR"/commons-*.dump.age.partial
 
 offbox_line="off-box: NOT backed up off this box (no RESTIC_REPOSITORY in infra/.env); files are NOT backed up off this box"
 if [ -n "$RESTIC_REPOSITORY" ]; then
@@ -160,7 +216,17 @@ else
   echo "WARNING: files are NOT backed up off this box (no RESTIC_REPOSITORY in infra/.env)" >&2
 fi
 
-line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(ls -1 "$BACKUP_DIR"/commons-*.dump | wc -l) kept; $files_line; $offbox_line)"
+# Last, the local dump sealed (restic has taken the plain one above). No key: said loudly, and the night still counts.
+seal_pending=0
+if [ -n "$DUMP_PUBLIC_KEY" ]; then
+  seal_local || fail "local: encrypting the dump failed: $seal_why; the plain dump $final is kept, NOT encrypted"
+  local_line="local: encrypted (key ${DC_ID:0:16})"
+else
+  local_line="local: NOT encrypted (no DUMP_PUBLIC_KEY in infra/.env)"
+  echo "WARNING: the local dumps are NOT encrypted (no DUMP_PUBLIC_KEY in infra/.env; docs/DEPLOY.md \"Encrypted dumps\")" >&2
+fi
+
+line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(night_stamps | wc -l) kept; $local_line; $files_line; $offbox_line)"
 rm -f "$FAILED_MARK" "$HOME/commons-BACKUP-FAILED"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" > "$OK_MARK"
 echo "$line"

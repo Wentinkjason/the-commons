@@ -43,11 +43,27 @@
 # predates when the code is NOT rolled back (restore, then run the migrations again:
 # `docker compose run --rm api npm run db:migrate -w apps/api`, DEPLOY.md says when); a new step in the swap without
 # its journal line before it, or a new stage resume_from_journal's table doesn't know.
+# Sealed dumps (2026-12-22, infra/dump-crypt.sh, age): a commons-<stamp>.dump.age restores the same way with
+# `--key <private key>` after --yes:
+#   infra/restore.sh /var/backups/commons/commons-20261223-031700.dump.age --yes --key /dev/shm/commons-dump-key.age
+# Before the lock and before anything is touched it unlocks the key ONCE (age asks its passphrase on the terminal) into
+# memory, and decrypts the whole dump once and throws it away (age checks every chunk). A wrong key, a changed or cut
+# file stops it there. The key file is not read again after that, so it says to remove it from the box at once. Every
+# read of the dump after that is decrypted on the fly into pg_restore's stdin, the unlocked key through a pipe: neither
+# the plain dump nor the unlocked key is ever written anywhere. A plain .dump (from before the key, or a restic copy)
+# restores exactly as before, with or without --key.
+# --practice (2026-12-22): restore into a throwaway database (commons_practice), print its people, rooms and messages,
+# drop it. The live database and the API are never stopped, renamed, closed or written, postgres is not (re)created
+# (it must already be running), and no journal is written; with a killed restore's journal there it refuses (a real
+# run must finish that first). It takes the lock like a restore. It needs room for a second copy of the database for a
+# moment. infra/test/restore.test.sh proves from the stub's log that nothing touches `commons`.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=infra/files-lib.sh
 . "$HERE/files-lib.sh" # COMPOSE, BACKUP_DIR, DB_LOCK, take_db_lock (M21)
+# shellcheck source=infra/dump-crypt.sh
+. "$HERE/dump-crypt.sh" # dc_is_sealed, dc_open, dc_verify, dc_plain
 DB=commons
 DB_USER=commons
 NEW=commons_restore
@@ -255,7 +271,7 @@ $by_hand"
 }
 
 file="${1:-}"
-[ -n "$file" ] || fail "usage: infra/restore.sh <dump file> --yes [--no-api]"
+[ -n "$file" ] || fail "usage: infra/restore.sh <dump file> --yes [--no-api | --practice] [--key <private key>]"
 [ -f "$file" ] || fail "no such file: $file"
 [ -s "$file" ] || fail "$file is empty"
 [ "${2:-}" = "--yes" ] || fail "this replaces everything in the database with $file; run it again with --yes as the second argument"
@@ -263,16 +279,71 @@ file="${1:-}"
 # stopped after the swap, so the old code is checked out and built before anything serves the restored database (the
 # new code would boot against an older schema). A failed swap still brings the API back (reopen): nothing changed then.
 start_api=1
-case "${3:-}" in
-  "") ;;
-  --no-api) start_api=0 ;;
-  *) fail "unknown third argument: $3 (only --no-api: leave the API stopped after the swap, for a rollback)" ;;
-esac
+key=""
+practice=0
+shift 2
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-api) start_api=0; shift ;;
+    --practice) practice=1; shift ;;
+    --key) [ -n "${2:-}" ] || fail "--key needs the private key's path"; key="$2"; shift 2 ;;
+    *) fail "unknown argument: $1 (after --yes only --no-api: leave the API stopped after the swap, for a rollback; --practice: into a throwaway database, the live one untouched; and --key <private key>, for a .dump.age)" ;;
+  esac
+done
+[ "$practice" = 0 ] || [ "$start_api" = 1 ] || fail "--practice never touches the API; --no-api is for a real restore"
 # The dump as the journal names it: a rerun of the same restore is told apart from a different one by this path.
 file_abs="$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"
 
+# A sealed dump: opened and checked whole before anything is touched (see the header). `feed <command...>` gives the
+# command the dump's bytes on stdin and returns the command's status: a plain dump by redirection, as always; a sealed
+# one decrypted on the fly. The decrypting side's own status and words are not used: pg_restore --list stops reading
+# after the table of contents, and the decrypt then ends on a closed pipe (a SIGPIPE, or an "error writing output" on a
+# system where age ignores SIGPIPE). Every byte was already checked above, and a stream cut short by a real read
+# error makes pg_restore fail on its own ("unexpected end of file").
+sealed=0
+if dc_is_sealed "$file"; then
+  sealed=1
+  [ -n "$key" ] || fail "$file is encrypted: give the private key with --key <path> after --yes (docs/DEPLOY.md \"Encrypted dumps\")"
+  echo "opening $file with $key and reading it through (nothing is written)"
+  dc_unlock "$key" || fail "$dc_err; nothing was changed"
+  dc_verify "$file" || fail "$dc_err; nothing was changed"
+  echo "checked: it opens with this key and every byte reads back; the key is no longer needed: remove it from this box now (rm -f $key)"
+fi
+feed() {
+  local s
+  [ "$sealed" = 1 ] || { "$@" < "$file"; return; }
+  dc_plain "$file" 2> /dev/null | "$@"
+  s=("${PIPESTATUS[@]}")
+  return "${s[1]}"
+}
+
 # M21: one at a time with backup.sh (a dump taken while the databases are renamed, or a restore of a half-written dump).
 take_db_lock 600 || fail "a backup is running (the lock $DB_LOCK is held); try again when it has finished"
+
+# --practice (see the header): commons_practice only, then dropped. Nothing after this block runs for a practice.
+if [ "$practice" = 1 ]; then
+  P=commons_practice
+  pfail() { sql "DROP DATABASE IF EXISTS $P WITH (FORCE)" > /dev/null 2>&1 || true; fail "practice restore FAILED: $1 (the live database and the API were not touched)"; }
+  [ ! -e "$JOURNAL" ] || fail "practice restore FAILED: an earlier restore was killed part-way (its journal $JOURNAL is there); run a real restore.sh first, which finishes or rolls it back. Nothing was changed"
+  "${COMPOSE[@]}" exec -T postgres pg_isready -U "$DB_USER" -d postgres > /dev/null 2>&1 \
+    || fail "practice restore FAILED: postgres isn't running (start it yourself: a practice never starts or recreates it)"
+  feed "${COMPOSE[@]}" exec -T postgres pg_restore --list > /dev/null || fail "practice restore FAILED: pg_restore --list can't read $file"
+  trap 'sql "DROP DATABASE IF EXISTS $P WITH (FORCE)" > /dev/null 2>&1 || true' EXIT
+  echo "practice: restoring $file into a throwaway database ($P); the live database and the site are not touched"
+  sql "DROP DATABASE IF EXISTS $P WITH (FORCE)" > /dev/null || pfail "couldn't drop an old $P"
+  sql "CREATE DATABASE $P TEMPLATE template0" > /dev/null || pfail "couldn't create $P"
+  feed "${COMPOSE[@]}" exec -T postgres pg_restore -U "$DB_USER" -d "$P" --no-owner --single-transaction --exit-on-error \
+    || pfail "pg_restore failed"
+  counts="$("${COMPOSE[@]}" exec -T postgres psql -U "$DB_USER" -d "$P" -v ON_ERROR_STOP=1 -qAt -F ' ' \
+    -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM rooms), (SELECT count(*) FROM messages)")" \
+    || pfail "the counts query on $P failed"
+  read -r n_users n_rooms n_messages <<< "$counts"
+  sql "DROP DATABASE IF EXISTS $P WITH (FORCE)" > /dev/null \
+    || fail "practice restore: it restored, but $P couldn't be dropped: docker compose -f docker-compose.prod.yml exec postgres dropdb -U $DB_USER $P"
+  trap - EXIT
+  echo "practice restore ok: $file restores ($n_users people, $n_rooms rooms, $n_messages messages); $P dropped again; the live database and the API were never touched"
+  exit 0
+fi
 
 "${COMPOSE[@]}" up -d postgres > /dev/null
 for _ in $(seq 1 30); do
@@ -291,7 +362,7 @@ while db_here "$OLD"; do
   sleep 1
   OLD="commons_before_restore_$(date +%Y%m%d_%H%M%S)"
 done
-"${COMPOSE[@]}" exec -T postgres pg_restore --list < "$file" > /dev/null || fail "pg_restore --list can't read $file"
+feed "${COMPOSE[@]}" exec -T postgres pg_restore --list > /dev/null || fail "pg_restore --list can't read $file"
 
 # 1. Into an empty side database. A commons_restore left by an earlier run that stopped half way is only ever this
 # script's own copy: dropped and made again (FORCE ends any session still on it, M21). template0: nothing local from
@@ -301,7 +372,7 @@ step staging || fail "couldn't write the restore journal $JOURNAL (a full disk? 
 echo "restoring into a new database ($NEW); the site stays up meanwhile"
 sql "DROP DATABASE IF EXISTS $NEW WITH (FORCE)" > /dev/null || abandon "couldn't drop an old $NEW"
 sql "CREATE DATABASE $NEW TEMPLATE template0" > /dev/null || abandon "couldn't create $NEW"
-if ! "${COMPOSE[@]}" exec -T postgres pg_restore -U "$DB_USER" -d "$NEW" --no-owner --single-transaction --exit-on-error < "$file"; then
+if ! feed "${COMPOSE[@]}" exec -T postgres pg_restore -U "$DB_USER" -d "$NEW" --no-owner --single-transaction --exit-on-error; then
   sql "DROP DATABASE IF EXISTS $NEW WITH (FORCE)" > /dev/null || true
   abandon "pg_restore failed; the live database was never touched and the site is still up"
 fi

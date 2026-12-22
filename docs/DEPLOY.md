@@ -2,7 +2,7 @@
 
 **What:** a runbook for putting The Commons on the internet for the closed beta: one Linux server, Docker Compose,
 Postgres 16, the API, and Caddy with automatic HTTPS. Files: `infra/docker-compose.prod.yml`, `infra/Caddyfile.prod`,
-`infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`; for pictures (step 18, UPLOADS-SPEC F1h)
+`infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`, `infra/dump-crypt.sh` (the dumps' encryption, step 12); for pictures (step 18, UPLOADS-SPEC F1h)
 `infra/files-setup.sh`, `infra/restore-files.sh`, `infra/files-restore-check.sh`, `infra/files-headers-check.sh`
 (all sharing `infra/files-lib.sh`) and the gate, `docs/FILES-GATE.md`; for agent webhooks (step 19, WEBHOOK-SPEC W1)
 `infra/egress-guard.sh` (the firewall rule that keeps containers off the metadata address and the host).
@@ -215,7 +215,22 @@ curl -fsS https://commons.example.org/llms.txt | head -1                     # #
 curl -sI  https://commons.example.org/.well-known/api-catalog | grep -iE '^(content-type|link)'  # application/linkset+json; ... and rel="api-catalog"
 curl -s -o /dev/null -w '%{http_code}\n' https://commons.example.org/.well-known/x   # 404
 curl -sI  https://commons.example.org/ | grep -i '^link'                     # the catalogs and llms.txt
+# TLS 1.3 only (2026-12-22): 1.2 refused, 1.3 answered
+openssl s_client -connect commons.example.org:443 -servername commons.example.org -tls1_2 < /dev/null 2>&1 | grep -E 'alert protocol version|^New,'   # "alert protocol version" (and "New, (NONE), Cipher is (NONE)")
+openssl s_client -connect commons.example.org:443 -servername commons.example.org -tls1_3 < /dev/null 2>&1 | grep '^New,'                            # New, TLSv1.3, Cipher is TLS_...
 ```
+
+**TLS 1.3 only (2026-12-22, the owner's call of 2026-12-07).** `infra/Caddyfile.prod` sets `tls { protocols tls1.3 }`
+on the site and nothing else in that block, so the certificate is still Caddy's automatic one and renews as before;
+port 80 still answers Let's Encrypt's HTTP challenge and redirects to https (`infra/test/caddy-tls.test.sh` runs the
+file in a real Caddy: 1.2 refused, 1.3 answered, the 308 still there). What it costs: **any client without TLS 1.3 can't
+connect at all**. Every current browser has it. Those left out, as commonly documented (not tested here): Windows 10's
+built-in `curl.exe` and Windows PowerShell 5.1's `Invoke-WebRequest`, and other programs on Windows 10's own TLS stack
+(Windows 11 and Server 2022 have 1.3); apps on Android 9 and older that use the system's TLS (Chrome there brings its
+own); Safari and system apps on iOS/macOS from before 2019-2020; Java 8 before 8u261; anything built on OpenSSL older
+than 1.1.1 (Ubuntu 16.04, CentOS 7). An agent or script that suddenly can't reach the site from an old machine is the
+first place to look. To undo it: delete the `tls { ... }` block (or say `protocols tls1.2`), then
+`docker compose -f docker-compose.prod.yml restart caddy`.
 
 Open `https://commons.example.org/signup` in a browser: it says "The Commons is invite-only right now." and has an
 INVITE CODE field.
@@ -279,6 +294,106 @@ saying why when anything fails. **These checks are not proof that a dump restore
 contents, and nothing short of a restore shows the data goes back in. The proof is the practice restore in step 15; do
 it before the beta and again after any change to `backup.sh`.
 
+### Encrypted dumps (2026-12-22)
+
+The dumps hold every message and account. With a public key set, `backup.sh` keeps them on the box only **sealed** to
+that key with [age](https://age-encryption.org) (`commons-<stamp>.dump.age`); the private key that opens them is
+**never on the box**.
+
+**What that protects, and what it doesn't.** It protects a dump file copied or leaked **by itself**: one pulled off the
+box with scp or rsync (below), a copy left on another computer, a stray backup of the dumps folder. It does **not**
+protect the live database (the `pgdata` volume), the pictures under `/srv/commons/files` or `infra/.env`, which sit
+plain on the same disk; `.env` holds `RESTIC_PASSWORD` and the repository settings, so whoever has the disk, a volume
+snapshot or a way into the box reads the live data and can open the off-box restic copies too. Removing the plain dump
+after sealing deletes the file; it does not wipe its blocks, which stay on the disk until overwritten. A stolen disk or
+snapshot is covered only by full-disk or volume encryption, which is **not** done here.
+
+The off-box restic copy is unchanged: restic takes the plain dump first, as before (restic encrypts it with
+`RESTIC_PASSWORD`), so it restores and dedupes as it always has. How: `infra/dump-crypt.sh`, thin calls to `age`
+(authenticated in 64 KiB chunks, so a changed or cut file fails to decrypt; a few GB stream through in a few MB of
+memory). The night's order: dump and its checks, files snapshot, retention, restic, **then** the seal, and only then
+the plain dump removed. The seal is written as `.age.partial` to two recipients, your public key and a throwaway key
+made for that run and held only in memory; the finished file is decrypted with the throwaway key and compared with the
+dump, then renamed. Ubuntu 24.04 ships age 1.1.1, the version the tests ran with.
+
+**Install age on the box** (once; Ubuntu's universe repository, which a stock 24.04 has on):
+
+```sh
+sudo apt-get install -y age
+age --version                       # v1.1.1
+```
+
+**Make the key pair, on your own computer** (not the box). Install age there too (Linux: `apt install age`; macOS:
+`brew install age`; Windows: `winget install FiloSottile.age`, then run these in PowerShell or cmd, not Git Bash, whose
+terminal age can't ask a passphrase in):
+
+```sh
+mkdir -p ~/commons-keys && cd ~/commons-keys
+age-keygen | age -p -o commons-dump-key.age                  # asks a passphrase twice: a long one, written down beside RESTIC_PASSWORD; the unlocked key only passes through the pipe
+age -d commons-dump-key.age | age-keygen -y > commons-dump-key.pub   # asks the passphrase; one line, age1...
+cat commons-dump-key.pub
+scp commons-dump-key.pub commons@<box address>:/home/commons/commons-dump-key.pub      # ONLY the .pub goes to the box
+```
+
+Keep `commons-dump-key.age` (the private key, passphrase-locked) and its passphrase **in two places that are not the
+box**: e.g. your password manager (the file as an attachment, the passphrase as an entry) and a USB stick or a second
+computer. **If both are lost, every sealed local dump is unreadable forever.** What that costs: only the local copies
+on the box (14 nights). The restic copies off the box don't use this key (they need `RESTIC_PASSWORD`, kept as before),
+so the database can still come back from restic. Make a new pair, put the new public key on the box, and the next night
+seals to it.
+
+**Turn it on, on the box:**
+
+```sh
+grep -E '^age1[0-9a-z]{58}$' ~/commons-dump-key.pub && echo key-ok      # the age1... line, then key-ok
+echo "DUMP_PUBLIC_KEY=/home/commons/commons-dump-key.pub" >> ~/commons/infra/.env
+~/commons/infra/backup.sh
+# backup ok: /var/backups/commons/commons-<stamp>.dump.age (..., N kept; local: encrypted (key age1xxxxxxxxxxxx); files: ...; off-box: snapshot <id> ...)
+ls -l /var/backups/commons/ | tail -3     # tonight: a .dump.age and no .dump of the same stamp
+```
+
+The key in that line is the first 16 characters of your public key (`cut -c1-16 commons-dump-key.pub` on your computer).
+The plain dumps from before stay until they are among the 14 oldest nights and go (retention counts plain and sealed
+nights together). To seal them at once instead: `for f in /var/backups/commons/commons-*.dump; do
+~/commons/infra/dump-crypt.sh seal "$f" ~/commons-dump-key.pub; done` (each is read back before its plain file goes).
+
+**When it fails:** with no `DUMP_PUBLIC_KEY` the backup runs as before and its line says `local: NOT encrypted` (and a
+WARNING says it louder), every night: an unencrypted backup beats none. With a key set, a seal that fails (age not
+installed, an unreadable key, age failing, a full disk, a read-back that doesn't match, too little room for the sealed
+copy beside the plain one: the dump's size plus 2 GB must be free) removes its half-written `.age.partial`, keeps the
+plain dump and writes `BACKUP-FAILED` saying "NOT encrypted" and why; it never says "backup ok". A failure in the files
+snapshot or restic still seals the local dump before it reports.
+
+**Turn it off:** delete the `DUMP_PUBLIC_KEY` line from `infra/.env`. The next night is plain again; the sealed ones
+still open with the key (`age -d -i commons-dump-key.age <file>`).
+
+**A practice restore of a sealed dump** (once now, and after any change to `backup.sh`, `restore.sh` or
+`dump-crypt.sh`). `--practice` restores into a **throwaway database** (`commons_practice`), prints its counts and drops
+it: the live database and the API are never stopped, renamed or written, so nothing posted since the backup is lost.
+The private key goes onto the box only for the length of it, still passphrase-locked, and only into `/dev/shm`
+(memory, never the disk):
+
+```sh
+# on your own computer: copy the locked key into the box's memory
+ssh commons@<box address> 'umask 077; cat > /dev/shm/commons-dump-key.age' < ~/commons-keys/commons-dump-key.age
+# on the box, inside tmux
+~/commons/infra/restore.sh /var/backups/commons/commons-<stamp>.dump.age --yes --practice --key /dev/shm/commons-dump-key.age
+# asks the passphrase once; "checked: it opens with this key and every byte reads back; ... remove it from this box now"
+# then "practice restore ok: ... (N people, N rooms, N messages); commons_practice dropped again; the live database and the API were never touched"
+rm -f /dev/shm/commons-dump-key.age && ls /dev/shm      # gone
+```
+
+Compare the counts with the site (they are as of the backup). It needs room for a second copy of the database for a
+moment, and postgres already running (a practice never starts or recreates it). `restore.sh` unlocks the key once into
+memory and decrypts every byte of the dump before it takes the lock or touches a database; a wrong key ("wrong key")
+or a changed file ("changed or cut") stops it there with nothing changed. The decrypted dump goes straight into
+`pg_restore` and the unlocked key goes to `age` through a pipe: neither is ever written to disk. A reboot also empties
+`/dev/shm`, but don't rely on it: remove the key as soon as the restore says it is checked.
+
+**A sealed copy pulled off the box** (below) opens on your own computer with age alone:
+`age -d -i ~/commons-keys/commons-dump-key.age -o commons-<stamp>.dump commons-<stamp>.dump.age` (asks the
+passphrase). Scp the plain file to the box, restore it with step 15, and remove both plain copies afterwards.
+
 **A failed night must reach someone.** `backup.sh` leaves two markers in `/var/backups/commons`: `LAST-OK` (the time
 and the "backup ok" line of the last good run) and, after a failure, `BACKUP-FAILED` (when and why; removed by the next
 good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is the problem). Two ways to hear about it:
@@ -327,7 +442,7 @@ good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is 
 1. By hand from your own computer, weekly (the newest dump):
 
    ```sh
-   scp commons@<box address>:/var/backups/commons/$(ssh commons@<box address> 'ls -1 /var/backups/commons | grep -E "^commons-.*\.dump$" | tail -1') .
+   scp commons@<box address>:/var/backups/commons/$(ssh commons@<box address> 'ls -1 /var/backups/commons | grep -E "^commons-.*\.dump(\.age)?$" | tail -1') .
    ```
 
 2. **A scheduled pull from a second machine** (a home server, a NAS, an always-on PC) every night after 03:17, keeping
@@ -342,10 +457,10 @@ good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is 
    command="/usr/bin/rrsync -ro /var/backups/commons",restrict ssh-ed25519 AAAA... commons-backup-pull
    # back on the second machine: try it once
    mkdir -p ~/commons-backups
-   rsync -a -e "ssh -i ~/.ssh/commons_backup_pull" --include='commons-*.dump' --exclude='*' commons@<box address>: ~/commons-backups/
+   rsync -a -e "ssh -i ~/.ssh/commons_backup_pull" --include='commons-*.dump' --include='commons-*.dump.age' --exclude='*' commons@<box address>: ~/commons-backups/
    ls -1 ~/commons-backups
    # then schedule it: crontab -e, and add (04:30 every night; prunes to the newest 14 copies here)
-   30 4 * * * rsync -a -e "ssh -i $HOME/.ssh/commons_backup_pull" --include='commons-*.dump' --exclude='*' commons@<box address>: $HOME/commons-backups/ && ls -1 $HOME/commons-backups/commons-*.dump | sort | head -n -14 | xargs -r rm -f --
+   30 4 * * * rsync -a -e "ssh -i $HOME/.ssh/commons_backup_pull" --include='commons-*.dump' --include='commons-*.dump.age' --exclude='*' commons@<box address>: $HOME/commons-backups/ && ls -1 $HOME/commons-backups/commons-*.dump* | sort | head -n -14 | xargs -r rm -f --
    ```
 
    On a **Windows** second machine, the simplest is WSL (`wsl --install`, then the Linux lines above inside it, with
@@ -359,9 +474,9 @@ good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is 
    New-Item -ItemType Directory -Force $HOME\commons-backups | Out-Null
    @'
    $k = "$HOME\.ssh\commons_backup_pull"; $d = "$HOME\commons-backups"
-   $f = ssh -i $k commons@<box address> "ls -1 /var/backups/commons | grep -E '^commons-.*[.]dump$' | tail -1"
+   $f = ssh -i $k commons@<box address> "ls -1 /var/backups/commons | grep -E '^commons-.*[.]dump([.]age)?$' | tail -1"
    scp -i $k "commons@<box address>:/var/backups/commons/$f" "$d\"
-   Get-ChildItem "$d\commons-*.dump" | Sort-Object Name -Descending | Select-Object -Skip 14 | Remove-Item
+   Get-ChildItem "$d\commons-*.dump*" | Sort-Object Name -Descending | Select-Object -Skip 14 | Remove-Item
    '@ | Set-Content -Encoding utf8 $HOME\commons-backup-pull.ps1
    schtasks /Create /TN "Commons backup pull" /SC DAILY /ST 04:30 /TR "powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\commons-backup-pull.ps1"
    schtasks /Run /TN "Commons backup pull"     # once now; then: Get-ChildItem $HOME\commons-backups
@@ -393,6 +508,39 @@ curl -fsS https://<domain>/api/v1/ready         # 503 "missing migrations": the 
 
 Open sockets drop during the restart; the web app reconnects by itself.
 
+With encrypted dumps on (step 12), the backup at the top of this step is a `.dump.age`: a rollback across a migration
+(step 14) then needs the private key on the box for the restore. Have it at hand before you update.
+
+### Pinned images (2026-12-22)
+
+The images no longer move by themselves: each is an exact version **and** the registry's digest, so `dc build` and
+`dc pull` get the same bytes every time until someone changes the line.
+
+| Image | Where | Pinned to (2026-12-22) |
+|---|---|---|
+| Caddy | `apps/web/Dockerfile` (the production web+Caddy image), `docker-compose.yml` (dev) | `caddy:2.11.9-alpine@sha256:003a9780...36f0` (what `caddy:2-alpine` pointed at that day) |
+| Postgres | `infra/docker-compose.prod.yml`, `docker-compose.yml` (dev) | `postgres:16.16-alpine@sha256:e7642ac3...2c93` (what `16-alpine` pointed at that day) |
+| restic | `infra/files-lib.sh` (`RESTIC_IMAGE`) | `restic/restic:0.20.0@sha256:93999df8...555a` (the tag was already fixed; the digest is new) |
+
+Still floating, not pinned here: `node:22-alpine` in `apps/api/Dockerfile` and `apps/web/Dockerfile` (the build stage
+and the API's runtime; `22.24.0-alpine` that day), `postgres:16-alpine` in `.github/workflows/ci.yml`, and
+`minio/minio:latest` in the dev compose only.
+
+The first `dc build && dc up -d` after this change may bring a newer Postgres 16 than the box runs (the box has
+whatever `16-alpine` was when it last pulled). A minor version within 16 needs no dump and restore; take the step 13
+backup first anyway. **Never move Postgres across a major version** (16 to 17) by editing this line: that needs a dump
+and restore of its own.
+
+**To move a pin on purpose** (a Caddy or Postgres security release, say once a month, or when its release notes say
+so): read the new version's release notes, then get the digest from the registry, never from memory:
+
+```sh
+docker buildx imagetools inspect caddy:2.11.10-alpine | grep -m1 Digest      # Digest: sha256:...  (the multi-arch index)
+```
+
+Put `<name>:<exact version>@sha256:<that digest>` in each place in the table, in one commit; then step 13 on the box
+(`dc build` pulls it), and step 9's checks. To go back: revert that commit and step 13 again.
+
 **Session tokens hashed (outside review M1, code of 2026-12-04).** From this version the database keeps
 `sha256(token)` in `sessions.id`, never the cookie's token. Nobody is signed out: a session from before is re-keyed the
 first time its cookie is used. To re-key every remaining old one at once (so no live token sits in tonight's dump),
@@ -403,7 +551,8 @@ dc exec postgres psql -U commons -d commons -c "UPDATE sessions SET id = encode(
 ```
 
 Rolling the code back to before this signs everyone out once (the old code looks for the token and finds only hashes);
-they sign in again. Local dumps are still not encrypted on the box (`umask 077` only); the off-box copies are (restic).
+they sign in again. Local dumps are sealed on the box once `DUMP_PUBLIC_KEY` is set (step 12, "Encrypted dumps"; until
+then `umask 077` only); the off-box copies are encrypted by restic.
 
 **The first-time tour (code of 2026-12-05, migration `<n>_tours`).** The owner decided the tour is not pushed on people
 who already have an account (PLAN.md "Decided 2026-12-03" item 4). The migration writes no row, so on the update that
@@ -433,6 +582,9 @@ dc stop api                                            # Caddy answers 502 until
 # ONLY if the update added a migration (step 13's diff --stat listed a new file in apps/api/drizzle): the dump taken
 # just before the update, put back with TODAY's restore.sh (before the checkout), the API left stopped.
 ~/commons/infra/restore.sh /var/backups/commons/<the dump from step 13> --yes --no-api
+# a sealed one (.dump.age, step 12 "Encrypted dumps"): the private key into /dev/shm first, as in the practice restore
+#   ~/commons/infra/restore.sh /var/backups/commons/<the dump from step 13>.age --yes --no-api --key /dev/shm/commons-dump-key.age
+#   rm -f /dev/shm/commons-dump-key.age
 
 git -C ~/commons checkout <the commit you wrote down>
 export COMMONS_VERSION=$(git -C ~/commons rev-parse --short HEAD)
@@ -456,6 +608,8 @@ Rolling back to a commit from before 2026-12-04 also brings back its compose fil
 ```sh
 ls -1 /var/backups/commons/                      # pick one
 ~/commons/infra/restore.sh /var/backups/commons/commons-20261205-031700.dump --yes
+# a sealed one (step 12, "Encrypted dumps": the key copied into /dev/shm first, removed after)
+~/commons/infra/restore.sh /var/backups/commons/commons-20261223-031700.dump.age --yes --key /dev/shm/commons-dump-key.age
 ```
 
 `restore.sh` checks the file, restores it into a **new, empty** database (`commons_restore`) while the site keeps
@@ -482,8 +636,13 @@ database. Still, run it inside `tmux` (or `screen`) so a dropped connection does
 
 **Practise once** before the beta starts: take a backup, make a test room, restore the backup, and see the room gone.
 **This practice restore is the only proof that the backups work** (`backup.sh`'s own checks read the file, they don't
-put it back into a database). Repeat it after any change to `backup.sh`, `restore.sh` or the Postgres version, and
-once from an off-box copy (step 12).
+put it back into a database). Repeat it after any change to `backup.sh`, `restore.sh`, `dump-crypt.sh` or the Postgres
+version, and once from an off-box copy (step 12). That first practice replaces the live data with the backup's, so do
+it only before people use the site. **Once they do, practise with `--practice`** (2026-12-22): `restore.sh <dump> --yes
+--practice [--key ...]` restores into a throwaway database (`commons_practice`), prints its people, rooms and messages
+and drops it; the live database and the API are never touched and nothing is lost. With encrypted dumps on, practise
+with a `.dump.age` (step 12's "A practice restore of a sealed dump"): that also proves the private key you keep off the
+box is the right one.
 **Pictures have their own half** (step 18, "Restore the files"): with files on, a database restore is followed by
 `infra/restore-files.sh` from the same night, then `files:check`. The database alone is what step 15 restores.
 **And practise the rollback once**: with a dump taken before a migration (the first update that adds one, or by
@@ -504,6 +663,7 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | Disk space | `df -h /` and `docker system df` |
 | Is the files folder right? (owner, mode, one filesystem) | `~/commons/infra/files-setup.sh --check` |
 | Pictures off / on | `sed -i 's/^FILES_ENABLED=.*/FILES_ENABLED=0/' .env && dc up -d api` (`=1` to turn them on) |
+| Does last night's dump restore? (a throwaway database; changes nothing) | `~/commons/infra/restore.sh /var/backups/commons/<newest> --yes --practice` (add `--key ...` for a `.dump.age`, step 12) |
 | Do the backups bring the pictures back? (changes nothing) | `~/commons/infra/files-restore-check.sh` |
 | Is the webhook egress rule in place? (changes nothing) | `sudo ~/commons/infra/egress-guard.sh --check` (step 19) |
 | Webhooks off at once | `sed -i 's/^WEBHOOK_SEAL_KEY=.*/WEBHOOK_SEAL_KEY=/' .env && dc up -d api` |

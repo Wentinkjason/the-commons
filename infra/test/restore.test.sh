@@ -20,7 +20,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/infra" "$T/home" "$T/backups"
 cp "$REPO_INFRA/test/stub-docker.sh" "$T/bin/docker"
 cp "$REPO_INFRA/test/stub-flock.sh" "$T/bin/flock"
-for f in restore.sh files-lib.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
+for f in restore.sh files-lib.sh dump-crypt.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
 # A `sync` that does nothing: restore.sh flushes its journal with `sync FILE`, which Git Bash refuses on Windows, and
 # the whole-disk fallback takes most of a second per step here. The box runs the real one.
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
@@ -106,7 +106,30 @@ check "the API was stopped and never started again" eval '[ "$(at "stop api")" -
 check "nothing waited on the API" bash -c '! grep -qF "api/v1/ready" "$1"' _ "$STUB_LOG"
 : > "$STUB_LOG"; rm -f "$STUB_LOG.dbs"
 out="$("$T/infra/restore.sh" "$DUMP" --yes --no-apii 2>&1)"; code=$?
-check "a misspelt third argument is refused before anything runs" eval '[ "$code" != 0 ] && has "$out" "unknown third argument" && ! grep -q "^docker " "$STUB_LOG"'
+check "a misspelt argument after --yes is refused before anything runs" eval '[ "$code" != 0 ] && has "$out" "unknown argument: --no-apii" && ! grep -q "^docker " "$STUB_LOG"'
+
+echo "== --practice (2026-12-22): a throwaway database, the live one never touched"
+: > "$STUB_LOG"; rm -f "$STUB_LOG.dbs" "$STUB_LOG.api"
+out="$("$T/infra/restore.sh" "$DUMP" --yes --practice 2>&1)"; code=$?
+check "exits 0 and says practice restore ok with the counts" eval '[ "$code" = 0 ] && has "$out" "practice restore ok" && has "$out" "3 people, 2 rooms, 10 messages"'
+check "takes the lock first" eval '[ "$(at "flock -w")" -gt 0 ] && [ "$(at "flock -w")" -lt "$(at "docker ")" ]'
+check "restores into commons_practice only" eval 'logged "CREATE DATABASE commons_practice TEMPLATE template0" && grep -q "pg_restore -U commons -d commons_practice " "$STUB_LOG" && ! grep -qE "pg_restore .*-d commons( |$)" "$STUB_LOG"'
+check "counts are read from commons_practice" grep -qE "psql -U commons -d commons_practice .*count\(\*\) FROM users" "$STUB_LOG"
+check "the live database is never renamed, closed, dropped or written" bash -c '! grep -qE "RENAME|ALLOW_CONNECTIONS|DROP DATABASE IF EXISTS commons( |$)|-d commons( |$)" "$1"' _ "$STUB_LOG"
+check "the API is never stopped or started, postgres never (re)created" bash -c '! grep -qE "compose .* (stop|up|restart) " "$1"' _ "$STUB_LOG"
+check "commons_practice is dropped again; commons is as it was" eval 'logged "DROP DATABASE IF EXISTS commons_practice WITH (FORCE)" && [ "$(cat "$STUB_LOG.dbs")" = "commons original yes" ]'
+check "no journal is written" [ ! -e "$BACKUP_DIR/.commons-restore.journal" ]
+: > "$STUB_LOG"; rm -f "$STUB_LOG.dbs"
+out="$(env STUB_PSQL_FAIL="CREATE DATABASE commons_practice" "$T/infra/restore.sh" "$DUMP" --yes --practice 2>&1)"; code=$?
+check "a failure says practice restore FAILED and leaves the live database alone" eval '[ "$code" != 0 ] && has "$out" "practice restore FAILED" && [ "$(cat "$STUB_LOG.dbs")" = "commons original yes" ]'
+: > "$STUB_LOG"; rm -f "$STUB_LOG.dbs"
+printf 'stage=aside\n' > "$BACKUP_DIR/.commons-restore.journal"
+out="$("$T/infra/restore.sh" "$DUMP" --yes --practice 2>&1)"; code=$?
+rm -f "$BACKUP_DIR/.commons-restore.journal"
+check "with a killed restore's journal there, it refuses and changes nothing" eval '[ "$code" != 0 ] && has "$out" "journal" && ! grep -q "CREATE DATABASE\|RENAME" "$STUB_LOG"'
+: > "$STUB_LOG"
+out="$("$T/infra/restore.sh" "$DUMP" --yes --practice --no-api 2>&1)"; code=$?
+check "--practice with --no-api is refused before anything runs" eval '[ "$code" != 0 ] && ! grep -q "^docker " "$STUB_LOG"'
 
 echo "restore tests: $passed passed, $failed failed"
 [ "$failed" = 0 ]

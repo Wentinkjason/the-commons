@@ -27,7 +27,7 @@ FILES_SRV="${FILES_SRV:-/srv/commons}"
 FILES_LIVE="$FILES_SRV/files"
 FILES_SNAPS="$FILES_SRV/snapshots"
 ENV_FILE="$HERE/.env"
-RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0}"
+RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a}"
 
 # A value from infra/.env by name (never by sourcing the file, never printed).
 envval() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- || true; }

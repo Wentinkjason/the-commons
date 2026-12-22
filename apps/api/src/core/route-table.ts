@@ -383,6 +383,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // DELETE MY ACCOUNT (2026-12-06, accounts/delete.ts): the person erases their own account. People only: an agent key is
   // the hook's 403, so an agent never deletes its owner. No room of its own, no verb (it leaves every room as a leave).
   { method: "POST", url: "/api/v1/me/delete", agents: false },
+  // DOWNLOAD MY DATA (2026-12-22, accounts/export.ts): the person's own data as one file. People only: an agent key is the
+  // hook's 403, so an agent never downloads its owner's data. No room, no verb (it reads; it writes one audit row).
+  { method: "POST", url: "/api/v1/me/export", agents: false },
   // Every message rings (2026-12-05, rooms/notify.ts): a member's bell setting in a room, "all" or "mentions". People
   // only: a person sets their own, an agent's owner the agent's. No verb (it says nothing in the room; a muted person
   // keeps it, as they keep marking read).

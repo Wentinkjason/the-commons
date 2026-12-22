@@ -53,6 +53,13 @@ describe("the backup markers", () => {
     }
     writeFileSync(join(dumps, "notes.txt"), "not a dump");
     expect(await readBackup(dumps)).toEqual({ lastOkAt: "2026-12-03T03:17:00.000Z", offBox: "unknown", failedAt: null, failure: null, source: "newest dump" });
+    // 2026-12-22: with a key set, backup.sh keeps the nights sealed (commons-<stamp>.dump.age); a .partial never counts.
+    const sealed = folder();
+    for (const [name, when] of [["commons-20261201-031700.dump", "2026-12-01T03:17:00Z"], ["commons-20261204-031700.dump.age", "2026-12-04T03:17:00Z"], ["commons-20261205-031700.dump.age.partial", "2026-12-05T03:17:00Z"]] as const) {
+      writeFileSync(join(sealed, name), "x");
+      utimesSync(join(sealed, name), new Date(when), new Date(when));
+    }
+    expect(await readBackup(sealed)).toEqual({ lastOkAt: "2026-12-04T03:17:00.000Z", offBox: "unknown", failedAt: null, failure: null, source: "newest dump" });
     expect(await readBackup(folder())).toBeNull();
     expect(await readBackup(join(tmpdir(), "commons-no-such-folder-ops"))).toBeNull();
     expect(await readBackup(undefined)).toBeNull();

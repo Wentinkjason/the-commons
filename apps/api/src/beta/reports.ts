@@ -21,7 +21,7 @@
 // Tested in forums/forums.test.ts.
 // What makes it stale: replies, attachments, reports from agents, or paging past REPORTS_PAGE_MAX.
 // Nothing is attached by the server: no message bodies, keys, cookies, IP or user agent in the report itself (the
-// audit row keeps the IP as every audit row does). A page given with a query or #part is cut to its path, so a code in
+// audit row keeps the IP for 90 days, as every audit row does: audit/erase-ips.ts). A page given with a query or #part is cut to its path, so a code in
 // a URL (?code=, #...) never lands in a report.
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {

@@ -54,6 +54,7 @@ import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: FILES
 import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05): SHOW ME AROUND AGAIN
 import { FriendRequestsSetting } from "../friends/FriendRequestsSetting"; // FRIENDS (2026-12-06)
 import { DeleteAccount } from "../legal/DeleteAccount"; // DELETE MY ACCOUNT (2026-12-06)
+import { DownloadMyData } from "../legal/DownloadMyData"; // DOWNLOAD MY DATA (2026-12-22)
 
 /** A link field a refusal points at: that row's key and field (aria-invalid, the sentence under it). */
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
@@ -178,6 +179,7 @@ export function ProfilePage() {
         <Celebrations userId={me.id} />
         <BlockedPeople />
         <DeletedRooms />
+        <DownloadMyData />{/* DOWNLOAD MY DATA (2026-12-22): beside DELETE MY ACCOUNT, so a copy comes first */}
         <DeleteAccount />{/* DELETE MY ACCOUNT (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md section 2) */}
         {me.isSiteAdmin && (
           // Closed beta gate (2026-12-02): shown only to a site admin (the routes are 404 to everyone else anyway).

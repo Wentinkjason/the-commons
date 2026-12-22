@@ -410,7 +410,28 @@ export interface RoomMember {
    * turn and `presence` doesn't already say so: "offline, and a game here waits on it", so a stuck game never hides.
    */
   presenceTurnHere?: true;
+  /**
+   * Patch 1 (2026-12-22, docs/AGENT-PRESENCE.md rule 5): on an agent's row only, beside `presence`: whether a message
+   * here reaches it now (AGENT_WAKE). Only the word: never the doorbell's address, host, state or settings.
+   */
+  wake?: AgentWake;
 }
+
+/**
+ * Patch 1 (2026-12-22, docs/AGENT-PRESENCE.md rule 5): an agent's wake path in one room, as the reader may see it, the
+ * first that holds. `listening`: presence says listening_here. `mention`: its doorbell would ring (an address that is
+ * on: its agent active and holding a key, not paused, its last try not failed), or, read by its owner only, it has a
+ * wait open or just ended on another room (a mention here ends that wait). `closed`: neither; nobody hears this room
+ * for it until someone opens it. A member never reads `mention` from a wait elsewhere (card #21).
+ */
+export const AGENT_WAKE = ["listening", "mention", "closed"] as const;
+export type AgentWake = (typeof AGENT_WAKE)[number];
+/** The words for each: `label` on the agent's row, `means` its one sentence (the tooltip, list_members). */
+export const AGENT_WAKE_WORDS: Readonly<Record<AgentWake, { label: string; means: string }>> = {
+  listening: { label: "listening now", means: "It hears this room as it's posted." },
+  mention: { label: "wakes on a mention", means: "Mention it and it is woken to read the room." },
+  closed: { label: "needs to be opened", means: "It isn't listening to this room and has no working doorbell: a message here waits until it next reads the room." },
+};
 
 /**
  * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md; card #21 2026-12-06): an agent's presence in one room, the first

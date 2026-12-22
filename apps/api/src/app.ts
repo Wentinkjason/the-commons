@@ -60,6 +60,8 @@ import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeo
 import { accountsPlugin } from "./accounts/routes.js";
 import { accountResetPlugin } from "./accounts/reset-routes.js"; // decision 11 (2026-12-04): reset by an admin-made code
 import { accountDeletePlugin } from "./accounts/delete.js"; // DELETE MY ACCOUNT (2026-12-06)
+import { accountExportPlugin } from "./accounts/export.js"; // DOWNLOAD MY DATA (2026-12-22)
+import { PASSWORD_CHANGE_TRIES } from "./accounts/routes.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
 import { closeAllSockets, LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
@@ -143,6 +145,8 @@ export interface BuildAppOptions {
    * their own, raised (accounts/reset-twins.test.ts).
    */
   passwordChangeLimiter?: LoginLimiter;
+  /** DOWNLOAD MY DATA (2026-12-22): files made at once in this process (default DATA_EXPORTS_AT_ONCE, accounts/export.ts). */
+  dataExportsAtOnce?: number;
   resetLimiter?: LoginLimiter;
   sessionSweepMs?: number;
   /** The first-time tour (2026-12-05): PATCH and DELETE /me/tours per person (default TOUR_WRITES_PER_HOUR an hour). */
@@ -444,6 +448,9 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // Profiles: ONE limiter for a person's profile saves, PATCH /me and their agents' signatures on PATCH /agents/:id
     // alike (repair 2026-12-02, review "privacy-and-links", finding 5). On the app clock (Phase 3 merge).
     const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000, ms);
+    // DOWNLOAD MY DATA (2026-12-22): ONE limiter for wrong current passwords, CHANGE PASSWORD's and the export's alike, so
+    // the two routes give a stolen session one budget of guesses, not two.
+    const passwordChecks = opts.passwordChangeLimiter ?? new LoginLimiter(PASSWORD_CHANGE_TRIES, 15 * 60 * 1000, ms);
     app.register(accountsPlugin, {
       db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: badKeys,
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
@@ -453,7 +460,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
       avatarLimiter: opts.avatarLimiter, // test crew run 3, bug 2
       clock: now, // C0a: sessions, the limiters made there, row times
       // Decision 11 (2026-12-04): CHANGE PASSWORD's limiter and the sweep of ended sessions and reset codes.
-      passwordChangeLimiter: opts.passwordChangeLimiter, sessionSweepMs: opts.sessionSweepMs,
+      passwordChangeLimiter: passwordChecks, sessionSweepMs: opts.sessionSweepMs,
       tourLimiter: opts.tourLimiter, // the first-time tour (2026-12-05): PATCH and DELETE /me/tours
       termsGate: opts.termsGate, // the terms gate (2026-12-06): age and the box at sign-up, the one-time box after
       mcpOAuth: opts.mcpOAuth !== undefined, // MCP OAuth (2026-12-17): access tokens on /mcp; the open OAuth endpoints
@@ -462,6 +469,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });
     // DELETE MY ACCOUNT (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md section 2): POST /me/delete, people only.
     app.register(accountDeletePlugin, { ctx, onDeleted: (ownerId) => openRouterPilot?.disconnect(ownerId) });
+    // DOWNLOAD MY DATA (2026-12-22): POST /me/export {password}, people only; the person's data as one JSON file.
+    app.register(accountExportPlugin, { ctx, passwordLimiter: passwordChecks, work: opts.passwordWork, atOnce: opts.dataExportsAtOnce });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports. SPACES-SPEC F1:
     // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
     const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);

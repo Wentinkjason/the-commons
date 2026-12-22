@@ -34,6 +34,12 @@
 .ra-presence-listening_elsewhere { color: var(--cyan); }
 .ra-presence-listening_elsewhere .ra-presence-dot { background: var(--cyan); }
 .ra-presence-offline .ra-presence-dot { background: none; box-shadow: inset 0 0 0 2px var(--dim); }
+/* Patch 1 (2026-12-22): will a message here reach it, in words under the presence line (the colour is never the only
+   sign): listening now green, wakes on a mention cyan, needs to be opened the accent, so a closed door stands out. */
+.ra-wake { margin: 2px 0 0 36px; font-size: 12px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; cursor: help; }
+.ra-wake-listening { color: var(--green); }
+.ra-wake-mention { color: var(--cyan); }
+.ra-wake-closed { color: var(--accent); }
 .ra-held-row .ra-btn { margin-top: 4px; }
 
 .ra-pop { margin: 6px 0 4px; padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--navy);

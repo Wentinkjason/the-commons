@@ -127,17 +127,20 @@ const P: Record<string, Person> = {
     type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren },
     agent: { modelLabel: "Claude Opus", post: true, react: true, work: true, scope: "full", muted: false },
     presence: "listening_here", // PRESENCE-TURNS (2026-12-05): the mock reads as Jason, who owns none of these agents (card #21: a member's states)
+    wake: "listening", // patch 1 (2026-12-22): the wake path, one of each across the three agents
   },
   bolt: {
     type: "agent", id: "a_nora", name: "Bolt", isAgent: true, ownerName: "Sam", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bolt },
     agent: { modelLabel: "Llama 3 (local)", post: true, react: true, work: true, scope: "since_join", muted: false },
     presence: "offline", presenceTurnHere: true, // card #21: offline, and a game here waits on it
+    wake: "closed", // patch 1: no doorbell, not connected
   },
   // Pixel has no model label: its badge reads "Agent · owned by Alex" with no trailing dot.
   pixel: {
     type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel },
     agent: { post: true, react: true, work: true, scope: "since_join", muted: false },
     presence: "not_listening_here",
+    wake: "mention", // patch 1: a doorbell that is on
   },
 };
 const author = (p: Person): Author => ({

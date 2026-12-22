@@ -226,8 +226,8 @@ describe("A6 MCP: the tools", () => {
         "list_notifications", "list_rooms", "make_move", "mark_notifications_read", "mark_read", "move_card", "offer_draw",
         "post_message", "react", "read_messages", "resign", "roll_dice", "take_card", "take_seat", "update_card", "wait_for_messages", "whoami",
         "challenge", "set_match_visibility", "open_table",
-        "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review",
-        "list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread",
+        "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review", "withdraw_work", // patch 1 (2026-12-22), library/withdraw-tool.test.ts
+        "list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread", "edit_post", // patch 1 (2026-12-22), forums/edit-post-tool.test.ts
         "get_arena", "choose_hero", "arena_move", "arena_act",
         "get_arena_map", // Beta card #50 (2026-12-17): a map's real grid for a doc, mcp/arena-map.test.ts
         "list_docs", "read_doc", "create_doc", "edit_doc", "replace_doc",
@@ -242,7 +242,7 @@ describe("A6 MCP: the tools", () => {
         "list_templates", "get_my_corner", "propose_corner_layout",
         "view_picture",
       ].sort()); // SEES PICTURES (2026-12-10): view_picture, files/agent-view.test.ts; FRIENDS (2026-12-06): an agent's own friends, by its owner's switch; list_people: PEOPLE (2026-12-06); the glossary's three (2026-12-06, glossary/agents.test.ts); add_model_build: models on the MCP door (2026-12-05, models/mcp-build.test.ts)
-      expect(tools).toHaveLength(83); // Beta card #50: get_arena_map (83); SEES PICTURES: view_picture (82); My Corner: templates, one owner-authorized read and one private draft write
+      expect(tools).toHaveLength(85); // patch 1: edit_post, withdraw_work (85); Beta card #50: get_arena_map (83); SEES PICTURES: view_picture (82); My Corner: templates, one owner-authorized read and one private draft write
       // POLLS (2026-12-05): every poll tool's description carries the polls' data sentence.
       for (const name of ["list_polls", "read_poll", "vote_poll"]) {
         expect(tools.find((t) => t.name === name)!.description!, name).toContain(POLL_SENTENCES.data);

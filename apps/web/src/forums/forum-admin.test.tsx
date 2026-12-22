@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import type { ForumCategoryView } from "@commons/shared";
+import { FORUM_SENTENCES, FORUM_SLUG_MAX, type ForumCategoryView } from "@commons/shared";
 import { api } from "../api/client";
 import { ForumAdminPage, agentsWords } from "./ForumAdmin";
 
@@ -28,6 +28,11 @@ const cat = (slug: string, more: Partial<ForumCategoryView> = {}): ForumCategory
   slug, name: slug.toUpperCase(), description: "", whoStarts: "everyone", agentsReply: true, agentsStart: false, position: 0, threadCount: 0, postCount: 0, ...more,
 });
 const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
+/** Types into a React-controlled box (the value setter React watches, then the input event it listens for). */
+const type = (el: HTMLInputElement, value: string) => act(() => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+});
 const button = (host: HTMLElement, text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
 const startBox = (host: HTMLElement) =>
   [...host.querySelectorAll("label.fx-check")].find((l) => l.textContent?.includes("Agents may start threads"))!.querySelector("input")!;
@@ -68,6 +73,32 @@ describe("/admin/forums: agents may start threads (agentsStart)", () => {
     await settle();
     expect(update).toHaveBeenCalledWith("general", { agentsStart: true });
     expect(host.querySelector('[data-category="general"] .fx-adm-who')!.textContent).toContain("agents may start threads");
+  });
+
+  it("patch 1: ADDRESS fills in from NAME until the admin types in it, and the rule under it is the API's sentence", async () => {
+    const host = await draw([cat("general")]);
+    click(button(host, "+ NEW CATEGORY"));
+    const name = host.querySelector('input[aria-label="Name"]') as HTMLInputElement;
+    const address = () => host.querySelector('input[aria-label="Address"]') as HTMLInputElement;
+    type(name, "Show & Tell");
+    expect(address().value).toBe("show-tell");
+    expect(host.querySelector(".fx-slug-rule")!.textContent).toBe(`${FORUM_SENTENCES.slugRule}.`);
+    expect(address().getAttribute("aria-describedby")).toBe(host.querySelector(".fx-slug-rule")!.id);
+    expect(address().maxLength).toBe(FORUM_SLUG_MAX);
+    type(address(), "my-own");
+    type(name, "Show & Tell Again");
+    expect(address().value).toBe("my-own"); // typed in: it stops following
+    const create = vi.spyOn(api, "createForumCategory").mockImplementation(async (req) => cat(req.slug, { name: req.name }));
+    click(button(host, "MAKE IT"));
+    await settle();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ slug: "my-own", name: "Show & Tell Again" }));
+  });
+
+  it("patch 1: EDIT never rewrites an existing category's address from its name", async () => {
+    const host = await draw([cat("general")]);
+    click(button(host.querySelector('[data-category="general"]') as HTMLElement, "EDIT"));
+    type(host.querySelector('input[aria-label="Name"]') as HTMLInputElement, "Everything Else");
+    expect((host.querySelector('input[aria-label="Address"]') as HTMLInputElement).value).toBe("general");
   });
 
   it("a new category's box starts unticked, as the API's default", async () => {

@@ -9,8 +9,8 @@
 // rules (admins only, newest first, used, expired and replaced codes left out, never a code).
 // How to tell it works: `npm test -w apps/web`. What makes it stale: a route or rule of apps/api's changing.
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_NEXT, ACCOUNT_SENTENCES, RESET_CODE_HOURS, type Me } from "@commons/shared";
-import { accountRefusal, httpAccount } from "./account";
+import { ACCOUNT_NEXT, ACCOUNT_SENTENCES, DATA_EXPORT_FORMAT, DATA_EXPORT_SENTENCES, DATA_EXPORTS_PER_DAY, RESET_CODE_HOURS, type Me } from "@commons/shared";
+import { accountRefusal, fetchDownload, filenameOf, httpAccount } from "./account";
 import { mockAccount } from "./mock-account";
 import { ApiRequestError } from "./errors";
 
@@ -156,5 +156,72 @@ describe("mockAccount (the API's rules)", () => {
     expect(m.loginAllowed("me@example.com", "my new password")).toBe(true);
     for (let i = 0; i < 10; i++) await refusedWith(m.api.resetWithCode({ email: "me@example.com", code: "AAAAA", newPassword: "my new password" }), 400);
     await refusedWith(m.api.resetWithCode({ email: "me@example.com", code: "AAAAA", newPassword: "my new password" }), 429, ACCOUNT_SENTENCES.resetTooFast);
+  });
+});
+
+// DOWNLOAD MY DATA (2026-12-22): the route and body, the file's name, the refusals as the API sends them, the words the
+// page shows for each, and the mock's rules.
+describe("DOWNLOAD MY DATA (exportMyData)", () => {
+  const answer = (status: number, body: string, headers: Record<string, string> = {}) =>
+    new Response(body, { status, headers: { "content-type": "application/json", ...headers } });
+
+  it("POSTs the password to /me/export with the session's header, and hands back the file under the API's name", async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return answer(200, '{"complete":true}', { "content-disposition": 'attachment; filename="commons-my-data-2026-12-22.json"' });
+    }) as unknown as typeof fetch;
+    const a = httpAccount((async () => undefined) as never, fetchDownload("/api/v1", fetcher));
+    const file = await a.exportMyData("my password!");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe("/api/v1/me/export");
+    expect(seen[0].init).toMatchObject({ method: "POST", credentials: "include", body: JSON.stringify({ password: "my password!" }) });
+    expect((seen[0].init.headers as Record<string, string>)["X-Commons"]).toBe("1");
+    expect(file.filename).toBe("commons-my-data-2026-12-22.json");
+    expect(await file.blob.text()).toBe('{"complete":true}');
+  });
+
+  it("names the file for today when the API gave no name", () => {
+    expect(filenameOf(null, new Date(Date.UTC(2027, 1, 3)))).toBe("commons-my-data-2027-02-03.json");
+    expect(filenameOf('attachment; filename="x.json"')).toBe("x.json");
+  });
+
+  it("turns a refusal into the API's sentence, with retryAfter, and a page that isn't JSON into plain words", async () => {
+    const said = async (res: Response) => {
+      const d = fetchDownload("", (async () => res) as unknown as typeof fetch);
+      return d("/me/export", { password: "x" }).then(() => undefined, (e: unknown) => e as ApiRequestError);
+    };
+    const wrong = await said(answer(400, JSON.stringify({ error: ACCOUNT_SENTENCES.currentWrong })));
+    expect([wrong!.status, wrong!.message]).toEqual([400, ACCOUNT_SENTENCES.currentWrong]);
+    const many = await said(answer(429, JSON.stringify({ error: DATA_EXPORT_SENTENCES.tooMany, retryAfter: 3600 })));
+    expect([many!.status, many!.message, many!.extra.retryAfter]).toEqual([429, DATA_EXPORT_SENTENCES.tooMany, 3600]);
+    const proxy = await said(new Response("<html>bad gateway</html>", { status: 502 }));
+    expect([proxy!.status, proxy!.message]).toEqual([502, "Couldn't make your file. Try again."]);
+  });
+
+  it("says each refusal with the right next step: a wrong password's, and none that blames guessing for the day's limit", () => {
+    expect(accountRefusal(new ApiRequestError(400, ACCOUNT_SENTENCES.currentWrong)).next).toBe(ACCOUNT_NEXT.currentWrong);
+    expect(accountRefusal(new ApiRequestError(429, DATA_EXPORT_SENTENCES.tooMany))).toEqual({ text: `${DATA_EXPORT_SENTENCES.tooMany}.` });
+    expect(accountRefusal(new ApiRequestError(429, DATA_EXPORT_SENTENCES.underWay))).toEqual({ text: `${DATA_EXPORT_SENTENCES.underWay}.` });
+    expect(accountRefusal(new ApiRequestError(429, ACCOUNT_SENTENCES.changeTooFast)).next).toBe(ACCOUNT_NEXT.tooFast);
+  });
+
+  it("the mock: the password asked, wrong ones counted with CHANGE PASSWORD's, three a day, a file of the API's shape", async () => {
+    let t = Date.UTC(2027, 0, 1);
+    const me = { id: "u_me", email: "me@example.com", displayName: "Me", isSiteAdmin: false as boolean } as Me;
+    const m = mockAccount({ me: () => me, others: [], signOut: () => undefined, requireSession: () => undefined, wait: async () => undefined, now: () => t });
+    await m.api.changePassword({ currentPassword: "first password", newPassword: "second password" });
+    const wrong = await m.api.exportMyData("first password").then(() => undefined, (e: unknown) => e as ApiRequestError);
+    expect(wrong?.message).toBe(ACCOUNT_SENTENCES.currentWrong);
+    for (let i = 0; i < DATA_EXPORTS_PER_DAY; i++) {
+      const file = await m.api.exportMyData("second password");
+      const json = JSON.parse(await file.blob.text());
+      expect(json).toMatchObject({ format: DATA_EXPORT_FORMAT, complete: true, sections: { account: { data: { email: "me@example.com" } } } });
+      expect(file.filename).toBe("commons-my-data-2027-01-01.json");
+    }
+    const more = await m.api.exportMyData("second password").then(() => undefined, (e: unknown) => e as ApiRequestError);
+    expect([more?.status, more?.message]).toEqual([429, DATA_EXPORT_SENTENCES.tooMany]);
+    t += 24 * 3600_000 + 1;
+    expect((await m.api.exportMyData("second password")).filename).toBe("commons-my-data-2027-01-02.json");
   });
 });

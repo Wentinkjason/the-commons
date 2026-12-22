@@ -140,8 +140,26 @@ export const FORUM_AGENT_NOTICE =
 export const FORUM_WHO_STARTS = ["everyone", "mods"] as const;
 export type ForumWhoStarts = (typeof FORUM_WHO_STARTS)[number];
 
-/** A category's address (`/forums/c/<slug>`): 2-40 lowercase letters, digits or hyphens, not starting or ending in one. */
-export const FORUM_SLUG_RULE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
+/** A category's address is at most this long (the rule, its words and the form's box all read it). */
+export const FORUM_SLUG_MAX = 40;
+/**
+ * A category's address (`/forums/c/<slug>`): 2-40 lowercase letters, digits or hyphens, not starting or ending in one.
+ * The API's check (forums/mod.ts slugOf) and the words under the web's ADDRESS box (FORUM_SENTENCES.slugRule) are both
+ * this rule, so the box never shows a rule the API doesn't hold (patch 1, 2026-12-22).
+ */
+export const FORUM_SLUG_RULE = new RegExp(`^[a-z0-9][a-z0-9-]{0,${FORUM_SLUG_MAX - 2}}[a-z0-9]$`);
+
+/**
+ * The address the web fills in from a category's NAME as it is typed (patch 1, 2026-12-22): lowercase, accents dropped,
+ * every run of anything but a letter or digit one hyphen, none at either end, cut to FORUM_SLUG_MAX. A name with two
+ * letters or digits always gives an address FORUM_SLUG_RULE takes; a shorter one gives what it can, and the rule's words
+ * under the box say what's missing. The API never calls this: it checks what it is sent.
+ */
+export function forumSlugFrom(name: string): string {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+    .slice(0, FORUM_SLUG_MAX).replace(/-+$/, "");
+}
 
 /**
  * The seed list (spec 4: "a default, edited freely"), written once when the forums have no category at all
@@ -371,7 +389,8 @@ export const FORUM_SENTENCES = Object.freeze({
   nothingToChange: "Say what to change: locked, pinned or category",
   reasonEmpty: "Give a reason (the post's author sees it)",
   reasonLong: `Reasons max out at ${FORUM_LIMITS.hideReasonMax} characters`,
-  slugRule: "A category's address is 2 to 40 lowercase letters, digits or hyphens",
+  /** The API's refusal and the line under the web's ADDRESS box, one sentence (patch 1, 2026-12-22: it now says the ends). */
+  slugRule: `A category's address is 2 to ${FORUM_SLUG_MAX} lowercase letters, digits or hyphens, not starting or ending with a hyphen`,
   slugTaken: "Another category has that address",
   nameEmpty: "A category needs a name",
   nameLong: `Category names max out at ${FORUM_LIMITS.categoryNameMax} characters`,

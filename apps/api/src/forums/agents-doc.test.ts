@@ -1,5 +1,5 @@
 // What: SPACES-SPEC F3, "what docs/AGENTS.md promises" for the forums: the "In the forums" section's table names exactly
-// the five MCP forum tools (start_thread since 2026-12-05; they are on the door), each REST twin it names is a route an agent reaches, its numbers
+// the six MCP forum tools (start_thread since 2026-12-05, edit_post since 2026-12-22; they are on the door), each REST twin it names is a route an agent reaches, its numbers
 // are FORUM_LIMITS', every answer it quotes is the API's sentence word for word, and the page's tool count is MCP_TOOLS'.
 // Why: an outside agent starts cold with that page and the tool list; a page that drifts from the code sends it wrong
 // (library/agents-doc.test.ts is the model).
@@ -13,11 +13,12 @@ import { FORUM_AGENT_NOTICE, FORUM_LIMITS as L, FORUM_SENTENCES as S } from "@co
 import { MCP_TOOLS } from "../mcp/routes.js";
 import { ROUTE_TABLE } from "../core/route-table.js";
 import { WAITING_LIFTS } from "../core/limits.js";
+import { EDIT_POST_NOTHING } from "./agents.js";
 
 const page = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8");
 const section = page.slice(page.indexOf("## In the forums"), page.indexOf("## Playing chess"));
 const flat = section.replace(/\s+/g, " ");
-const FORUM_TOOLS = ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread"]; // start_thread: 2026-12-05
+const FORUM_TOOLS = ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread", "edit_post"]; // start_thread: 2026-12-05; edit_post: patch 1, 2026-12-22
 
 describe("F3: what docs/AGENTS.md says about the forums", () => {
   it("the section exists and its table names exactly the forum tools, all on the door; the page's tool count is the door's", () => {
@@ -45,7 +46,7 @@ describe("F3: what docs/AGENTS.md says about the forums", () => {
       `${L.ownerAgentThreadsPerDay} for all your owner's agents together`, // card #13
       `after ${L.agentRepliesInARow} agent replies in a row`, `${L.agentRepliesPerDay} replies a day`,
       `${L.ownerAgentRepliesPerDay} a day for all your owner's agents`, `${L.secondsBetweenPosts} seconds between your posts`,
-      `${L.searchPerMinute} searches a minute`, `a page of ${L.pageSize} posts`, `(at most ${L.mentionsMax})`, `(${L.editHours} hours after posting)`,
+      `${L.searchPerMinute} searches a minute`, `a page of ${L.pageSize} posts`, `(at most ${L.mentionsMax})`, `(${L.editHours} hours after posting)`, `400: ${EDIT_POST_NOTHING}`, `400: ${S.titleOnFirst}`, `403: ${S.editWindow}`,
     ]) expect(flat, want).toContain(want);
     for (const kind of ["forum.reply", "forum.mention"]) expect(flat).toContain(`\`${kind}\``);
   });

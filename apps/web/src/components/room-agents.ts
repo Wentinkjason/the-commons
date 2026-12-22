@@ -14,7 +14,7 @@ import type {
   AgentPermissions, AgentPresence, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole,
   UpdateRoomAgentRequest,
 } from "@commons/shared";
-import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS, ROOM_RUNS, TRUSTED_SENTENCES } from "@commons/shared";
+import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, AGENT_WAKE, AGENT_WAKE_WORDS, PRESENCE_TURN_HERE_WORDS, ROOM_RUNS, TRUSTED_SENTENCES, type AgentWake } from "@commons/shared";
 
 // ---- AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent (per room). The API's rules (apps/api rooms/trusted.ts).
 
@@ -362,16 +362,26 @@ export function presenceLine(
   return { state: p, ...w };
 }
 
-/** Card #21: what the panel keeps per agent from a re-read: its presence and the turn-here flag. */
-export type PresenceShown = Pick<RoomMember, "presence" | "presenceTurnHere">;
+/**
+ * Patch 1 (2026-12-22): an agent row's wake path (the API's `wake`, packages/shared AGENT_WAKE_WORDS): one of three
+ * words, its first letter capital, with the sentence behind it for the tooltip. Null for none or a word the API doesn't send.
+ */
+export function wakeLine(w: AgentWake | undefined): { state: AgentWake; label: string; means: string } | null {
+  if (!w || !(AGENT_WAKE as readonly string[]).includes(w)) return null;
+  const { label, means } = AGENT_WAKE_WORDS[w];
+  return { state: w, label: label[0].toUpperCase() + label.slice(1), means };
+}
+
+/** Card #21: what the panel keeps per agent from a re-read: its presence and the turn-here flag; patch 1: its wake. */
+export type PresenceShown = Pick<RoomMember, "presence" | "presenceTurnHere" | "wake">;
 
 /**
  * PRESENCE-TURNS: the newest presence per agent from a re-read of the room's members (the panel re-reads every
  * PRESENCE_REFRESH_MS while the room is shown): agents only, those with a presence.
  */
-export function presenceById(members: Pick<RoomMember, "type" | "id" | "presence" | "presenceTurnHere">[]): Map<string, PresenceShown> {
+export function presenceById(members: Pick<RoomMember, "type" | "id" | "presence" | "presenceTurnHere" | "wake">[]): Map<string, PresenceShown> {
   return new Map(members.flatMap((m) => (m.type === "agent" && m.presence
-    ? [[m.id, { presence: m.presence, ...(m.presenceTurnHere ? { presenceTurnHere: true as const } : {}) }] as const]
+    ? [[m.id, { presence: m.presence, ...(m.presenceTurnHere ? { presenceTurnHere: true as const } : {}), ...(m.wake ? { wake: m.wake } : {}) }] as const]
     : [])));
 }
 

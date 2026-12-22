@@ -76,7 +76,8 @@ export async function readBackup(dir: string | undefined): Promise<BackupStatus 
   let newest: number | undefined;
   try {
     for (const name of await readdir(dir)) {
-      if (!/^commons-\d{8}-\d{6}\.dump$/.test(name)) continue;
+      // 2026-12-22: a sealed night is commons-<stamp>.dump.age (infra/backup.sh with DUMP_PUBLIC_KEY); a .partial never counts.
+      if (!/^commons-\d{8}-\d{6}\.dump(\.age)?$/.test(name)) continue;
       const s = await stat(join(dir, name));
       if (newest === undefined || s.mtimeMs > newest) newest = s.mtimeMs;
     }

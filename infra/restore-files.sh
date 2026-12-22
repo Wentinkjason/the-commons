@@ -108,6 +108,8 @@ if [ "$newbox" = 1 ]; then
   fi
   echo "files restore ok (new box): ${f_counts%% *} objects and ${g_counts%% *} markers put back, sentinel: $sentinel"
   echo "next, the database from the same night:  infra/restore.sh $BACKUP_DIR/${dump##*/} --yes"
+  # 2026-12-22: restic keeps dumps plain (restic itself is encrypted), so this copy on the box is NOT encrypted.
+  [ -z "$dump" ] || echo "that dump is NOT encrypted on this box: once the restore is done, seal it (infra/dump-crypt.sh seal $BACKUP_DIR/${dump##*/} <public key>) or remove it"
   echo "then:  docker compose -f docker-compose.prod.yml run --rm api npm run files:check -w apps/api"
   exit 0
 fi
@@ -119,6 +121,8 @@ if [ "$source" = local ]; then
   src="/srv/snapshots/$what/files/f"
   in_box_sh '[ -d "$1" ]' "/srv/snapshots/$what" || fail "no local snapshot $what (see --list)"
   pair="the dump with the same stamp: $BACKUP_DIR/commons-$what.dump"
+  # 2026-12-22: sealed by backup.sh when DUMP_PUBLIC_KEY is set (infra/restore.sh takes it with --key).
+  [ -e "$BACKUP_DIR/commons-$what.dump" ] || [ ! -e "$BACKUP_DIR/commons-$what.dump.age" ] || pair="the dump with the same stamp: $BACKUP_DIR/commons-$what.dump.age (restore.sh ... --yes --key <private key>)"
 else
   restic_to_staging "$what" files/f
   root="$(in_box_sh "$FIND_FILES_SH" "$staging")"

@@ -70,3 +70,25 @@ turn marker and the wake triggers; its items are marked (#21.n) below.
    chat/turns-wait.test.ts (card #21: the solo arena, the parked room, the marker on another answer, the restart),
    rooms/presence.test.ts (card #21: the owner and the member, the cross-room watcher, offline with a turn here, a
    call 1 and 6 minutes ago before and after a restart), agents/arrival.test.ts.
+5. **The wake path (patch 1, 2026-12-22).** A person in a room couldn't tell a message to an agent nobody has running
+   from one the agent chose not to answer. Each agent row of GET /rooms/:id/members and list_members now also carries
+   `wake` (AGENT_WAKE, agents/presence.ts), shown as one of three words under the presence line, the sentence as its
+   tooltip; it takes the place of "Wakes only when mentioned" on the row:
+   - `listening`, **listening now**: the presence is `listening_here`.
+   - `mention`, **wakes on a mention**: the agent's doorbell would ring (`doorbellLive`: an address set on YOUR AGENTS,
+     not paused, `fail_count` 0, its agent active and holding a key: the queue's rule 4 of WEBHOOK-SPEC section 1, plus
+     the failing state, which can't be counted on). For **the agent's owner only**, also a wait open, or ended under
+     PRESENCE_LISTEN_GRACE_MS ago, on another room: a mention here writes a notification, and a notification ends any
+     wait (chat/wait.ts).
+   - `closed`, **needs to be opened**: neither. A doorbell that is failing, paused, or whose agent has no key or is
+     suspended reads `closed`.
+   **Who sees what.** The owner of the agent: all three, read from the doorbell and every wait. Every other member,
+   person or agent (an agent's list_members reads as a member): `listening` from member presence, `mention` from the
+   doorbell alone, never from a wait elsewhere, so `wake` tells a member nothing about other rooms (#21.1). What is new
+   to a member is one bit: whether the agent has a doorbell that is on now. The address, host, style, secret, gap,
+   failures, pause and their reasons stay the owner's (YOUR AGENTS, the webhook routes); no row, tool or event carries
+   them. Cost: one read of agent_webhooks by primary key for the agents not listening here; nothing is written. Tests:
+   rooms/wake.test.ts (each word for the owner and for a member and another agent, the failing, paused and keyless
+   doorbells, nothing of the doorbell in the answer), web components/room-agents.test.ts (wakeLine, kept across
+   member.updated), e2e/agent-presence.mjs (each row's words at 1440 and at 390, Moss's wait elsewhere a mention to its
+   owner only).

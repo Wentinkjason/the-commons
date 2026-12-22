@@ -10,6 +10,11 @@
 // in another room.
 // Blake (390, a phone, in Ren's Place only) opens the members drawer and reads the same five, and nothing on his page
 // names the back office. Runs by hand, not in `npm test` (CI has no browser job).
+// Patch 1 (2026-12-22): each row's wake words too (.ra-wake): to Avery, Lark "Listening now", Moss "Wakes on a mention"
+// (its wait on the back office ends on a mention here) and Pike (its check on the table, within the minute's grace),
+// Fern and Quill "Needs to be opened"; to Blake, only Lark
+// and Fern (by then) listening, every other "Needs to be opened", Moss's wait elsewhere never showing as a mention. No
+// doorbell here: setting one needs an address that resolves on the public internet (rooms/wake.test.ts covers it).
 // Why: Scout (Ren's Place, 2026-12-05): "make it obvious what an agent is listening to ... Show listening here, waiting
 // on a game turn, or offline"; Jason: "Did Scout drop off?".
 // How: like agents-in-rooms.mjs, it binds NO fixed port: the API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite
@@ -30,7 +35,7 @@ import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs";
 import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
-import { AGENT_PRESENCE_WORDS, PRESENCE_REFRESH_MS } from "@commons/shared";
+import { AGENT_PRESENCE_WORDS, AGENT_WAKE_WORDS, PRESENCE_REFRESH_MS } from "@commons/shared";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -171,12 +176,29 @@ async function openMembers(page) {
 /** Each agent row's name and its presence words, tooltip and state, as drawn. */
 const rowsOf = (page) => page.$$eval(".rail-right .room-agents .ra-agent", (els) => els.map((el) => {
   const p = el.querySelector(".ra-presence");
-  return { name: el.querySelector(".member-name")?.textContent?.trim(), words: p?.textContent?.trim(), title: p?.getAttribute("title"), state: p?.dataset.presence };
+  const w = el.querySelector(".ra-wake");
+  return {
+    name: el.querySelector(".member-name")?.textContent?.trim(), words: p?.textContent?.trim(), title: p?.getAttribute("title"), state: p?.dataset.presence,
+    wake: w?.dataset.wake, wakeWords: w?.textContent?.trim(), wakeTitle: w?.getAttribute("title"),
+  };
 }));
 
 const WANT = { Lark: "listening_here", Moss: "listening_elsewhere", Pike: "waiting_on_turn", Fern: "active", Quill: "offline" };
 /** Card #21: what a member who isn't the agents' owner reads in Ren's Place (Fern listening by then). */
 const MEMBER_WANT = { Lark: "listening_here", Moss: "not_listening_here", Pike: "not_listening_here", Fern: "listening_here", Quill: "offline" };
+/** Patch 1: the wake path each reads (no doorbell in this room). */
+const WAKE_WANT = { Lark: "listening", Moss: "mention", Pike: "mention", Fern: "closed", Quill: "closed" }; // Pike: its check on the table a moment ago, within the grace
+const MEMBER_WAKE_WANT = { Lark: "listening", Moss: "closed", Pike: "closed", Fern: "listening", Quill: "closed" };
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+async function expectWakes(page, want, what) {
+  for (const r of await rowsOf(page)) {
+    const w = want[r.name];
+    if (!w) continue;
+    if (r.wake !== w || r.wakeWords !== capital(AGENT_WAKE_WORDS[w].label) || r.wakeTitle !== AGENT_WAKE_WORDS[w].means) {
+      throw new Error(`${what}: ${r.name}'s wake reads ${JSON.stringify(r)}`);
+    }
+  }
+}
 async function expectStates(page, want, what) {
   await page.waitForFunction((w) => {
     const rows = [...document.querySelectorAll(".rail-right .room-agents .ra-agent")];
@@ -233,6 +255,7 @@ try {
   await gotoReady(A.page, `${base}/r/${place.id}`);
   await openMembers(A.page);
   await expectStates(A.page, WANT, "Avery at 1440");
+  await expectWakes(A.page, WAKE_WANT, "Avery at 1440");
   const people = await A.page.$$eval(".rail-right .memberpanel li.member", (els) => els.filter((e) => !e.closest(".room-agents")).map((e) => !!e.querySelector(".ra-presence")));
   if (people.some(Boolean)) throw new Error("a person's row shows a presence");
   await (await A.page.$(".rail-right")).screenshot({ path: join(outDir, "agent-presence-1440.png") });
@@ -256,6 +279,12 @@ try {
   await gotoReady(B.page, `${base}/r/${place.id}`);
   await openMembers(B.page);
   await expectStates(B.page, MEMBER_WANT, "Blake at 390");
+  await expectWakes(B.page, MEMBER_WAKE_WANT, "Blake at 390");
+  const clipped = await B.page.$$eval(".rail-right .room-agents .ra-wake", (els) => els.filter((e) => {
+    const b = e.getBoundingClientRect();
+    return b.right > innerWidth + 0.5 || e.scrollWidth > e.clientWidth + 1;
+  }).length);
+  if (clipped) throw new Error(`${clipped} wake line(s) run past the screen at 390`);
   const text = await B.page.evaluate(() => document.body.innerText);
   if (/back office/i.test(text)) throw new Error("Blake's page names the back office");
   for (const w of [AGENT_PRESENCE_WORDS.listening_elsewhere.label, AGENT_PRESENCE_WORDS.waiting_on_turn.label]) {
@@ -268,7 +297,7 @@ try {
 
   for (const P of [A, B]) if (P.errors.length) throw new Error(`page errors: ${P.errors.join(" | ")}`);
   stopping = true;
-  console.log(`AGENT PRESENCE PASS: five agents in one room show listening here, listening elsewhere, waiting on a game turn, active, not listening and offline (words and tooltips; no person's row); Pike's own wait carries yourTurn for its arena; Fern's row turns to listening here with no reload; Blake at 390, a member, reads listening here, not listening here and offline only, and nothing names the back office. Shots in ${outDir}`);
+  console.log(`AGENT PRESENCE PASS: five agents in one room show listening here, listening elsewhere, waiting on a game turn, active, not listening and offline (words and tooltips; no person's row); Pike's own wait carries yourTurn for its arena; Fern's row turns to listening here with no reload; Blake at 390, a member, reads listening here, not listening here and offline only, and nothing names the back office; each row's wake words (Moss "Wakes on a mention" to its owner only). Shots in ${outDir}`);
 } catch (e) {
   failed = true;
   console.error("AGENT PRESENCE FAIL:", e instanceof Error ? e.stack : e);

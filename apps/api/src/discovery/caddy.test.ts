@@ -8,7 +8,8 @@
 // How to tell it works: `CADDY_BIN=/path/to/caddy npx vitest run src/discovery/caddy.test.ts` in apps/api (Caddy
 // v2.10.2, 2026-12-05). With main's Caddyfile.prod (before this change) the document checks fail: 200 text/html.
 // The swaps are files/caddy.test.ts's (each asserted to happen exactly once): no ACME, plain http on a free port, the
-// test API's port, a temp web root. The routes, the header block and the Link header are the file's own.
+// test API's port, a temp web root, and no site tls block (TLS 1.3 only; plain http can't carry it, and
+// infra/test/caddy-tls.test.sh tests it). The routes, the header block and the Link header are the file's own.
 // What makes it stale: the Caddyfile's shape changing (a swap then finds nothing and says so), a document added
 // (documents.ts) without its line in PATHS below.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -128,7 +129,9 @@ describe.skipIf(!CADDY_BIN)("the discovery documents through a real Caddy (skipp
     const swapProd = swapper(readFileSync(join(INFRA, "Caddyfile.prod"), "utf8"));
     swapProd(/^\{\s*\n\s*email \{\$ACME_EMAIL\}\s*\n\}/m, "{\n\tadmin off\n\tauto_https off\n}", "the global block");
     swapProd(/reverse_proxy api:3000/, `reverse_proxy 127.0.0.1:${apiPort}`, "the API upstream");
-    const prodText = swapProd(/root \* \/usr\/share\/caddy/, `root * ${www.replace(/\\/g, "/")}`, "the web root");
+    swapProd(/root \* \/usr\/share\/caddy/, `root * ${www.replace(/\\/g, "/")}`, "the web root");
+    // The site's TLS 1.3-only block can't sit on a plain-http site; infra/test/caddy-tls.test.sh tests it (2026-12-22).
+    const prodText = swapProd(/^\ttls \{\n\t\tprotocols tls1\.3\n\t\}\n/m, "", "the site's tls block");
     const prodFile = join(dir, "Caddyfile.prod");
     writeFileSync(prodFile, prodText);
     prodPort = await freePort();

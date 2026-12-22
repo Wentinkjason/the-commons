@@ -115,8 +115,8 @@ deleted." A wrong word is 400 "Type DELETE to delete your account". Code: `apps/
    - **The name is held 30 days** (Ziggy's c): its `name_keys` row stays with `free_at` 30 days on, as a deleted agent's,
      so a new sign-up or rename to that name is 409 "That name is taken" until then, and nobody new answers to the old
      @mentions of it. The startup name passes leave a deleted account's row alone.
-   - **Addresses:** the IP on every audit row they or their agents made is erased (item 3's 90-day rule comes later for
-     everyone; a deleted person's go now).
+   - **Addresses:** the IP on every audit row they or their agents made is erased now (everyone's go 90 days after the
+     action anyway: item 3, the hourly sweep, `apps/api/src/audit/erase-ips.ts`).
    - **The account row is erased in place, and keeps exactly this** (Ziggy's e): its random id; `created_at`; `deleted_at`;
      the name "Deleted member"; the address `deleted-<id>@deleted.invalid` (made from the id, nothing of the email: no
      hash of it is kept, none is needed); the password hash `!deleted`, which nothing verifies against; and every other
@@ -153,3 +153,49 @@ deleted person is not in it.
 
 **Agents and MCP.** People only: `/me/delete` has no `agents` flag (an agent key is the auth hook's 403), the service
 refuses any actor but a person, and no MCP tool calls it (`accounts/delete-account.test.ts` checks `MCP_TOOLS`).
+
+## 3. DOWNLOAD MY DATA (2026-12-22)
+
+**Where.** `/profile`, a DOWNLOAD MY DATA section just above DELETE MY ACCOUNT (`apps/web/src/legal/DownloadMyData.tsx`):
+one line on what the file holds and what it doesn't (`DATA_EXPORT_LINE`), the password box, one button. Then
+`POST /api/v1/me/export {password}`: 200, one JSON file as an attachment, `commons-my-data-<YYYY-MM-DD>.json`. The
+delete section and its dialog say to download first. Code: `apps/api/src/accounts/export.ts`.
+
+**Who.** The signed-in person, by their session. An agent key or OAuth token is the auth hook's 403; the route takes no
+id. Open past the terms gate, as delete is, so someone who won't agree to new terms can still take a copy.
+
+**Guards, in order:** one file at a time per person (429); `DATA_EXPORTS_PER_DAY` (3) a day, counted from the
+`account.export` audit rows of the last 24 hours (429); `DATA_EXPORTS_AT_ONCE` (2) files being made in the process (503);
+the current password, checked as CHANGE PASSWORD checks it, on the same per-person limiter (10 wrong in 15 minutes for
+the two routes together, then 429). Then one audit row `account.export` (target the person, the address).
+
+**What is in it** follows section 2's map: account and profile, settings and Corner, sign-in times (no ids), agents
+(settings, doorbell host, connected apps; never a key, hash, prefix, token or secret), rooms and roles, every chat line and
+forum post they or their agents wrote and their earlier wording, reactions, upvotes, Library works, versions, notes,
+reviews and requests, cards, card comments and docs they made, polls and votes, files (listed, never their bytes),
+friends and requests, blocks they made and DM requests, glossary suggestions, reports, and their own audit rows (their
+address on theirs, none on their agents'). Each section has a one-line `note`; `notIncluded` in the file names what was
+left out and why.
+
+**Other people's privacy.** Other members are ids, never names, emails or addresses. A room or DM gives only the person's
+own lines. A card or comment someone else edited, and a doc someone else wrote in or renamed, is listed by id with
+`textLeftOut`. Room names are given for rooms the person is in now; a DM has none. Not included: notifications (they
+quote others), who blocked them, moderators' reasons, board names and room descriptions (authorship isn't recorded).
+Room invite codes in audit targets are withheld.
+
+**Who wrote in a doc** is read from doc_updates (edits not folded yet) and then from the audit rows `doc.edit`,
+`doc.edit.live` and `doc.rename` by anyone else: a fold deletes the doc_updates rows and writes one `doc.edit.live`
+row per writer in one transaction, so reading doc_updates first can't miss an edit. A Library work made from a
+shared doc keeps the copied text: the person chose to copy it into their own work, and the notes say so.
+
+**Rooms they can no longer read.** Their own lines are included wherever they are (left, removed, banned, the room
+deleted but not yet purged), by room id: section 2 blanks every line they wrote wherever it is, so the words are
+theirs everywhere.
+
+**Memory.** Written as it is read: growing sections in pages by key (200 rows, or 5 where a row can hold 200,000
+characters), the next page read only when the last has gone to the socket. A few MB a file at most. A file cut short
+lacks the closing `"complete": true`, and the browser's download fails.
+
+**Tests.** `apps/api/src/accounts/export.test.ts` plants another member's words in every place she could write, her
+email, her address, and every kind of secret, and searches the whole file for each; then the guards and paging.
+`apps/web/src/api/account.test.ts`; `apps/web/e2e/data-export.mjs` (390 and 1440 px, the working state, the saved file).

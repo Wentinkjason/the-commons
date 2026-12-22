@@ -1,5 +1,9 @@
 # Browser checks (`apps/web/e2e`)
 
+**DOWNLOAD MY DATA, for real (2026-12-22):** `data-export-real.mjs` (real API, own ports, about a minute): Bea posts and writes in Ada's doc, Ada writes last; on /profile a wrong password saves nothing, the right one saves the file, and the file is searched for Bea's words, name and email. The folded-doc case is `accounts/export.test.ts`.
+
+**DOWNLOAD MY DATA (2026-12-22):** `data-export.mjs` (new; mock bundle, under a minute after the build) opens /profile at 390 and 1440: the section sits just above DELETE MY ACCOUNT and says pictures are listed, not included; no sideways scroll, the password box and button inside the width and 40 px or taller; no password and a wrong one are said in words (the wrong one with its next step); the right one shows MAKING YOUR FILE… with the box and button disabled, then a `commons-my-data-<day>.json` of the API's shape is saved (CDP download into a temp folder) and the done line shows; DELETE MY ACCOUNT's line and dialog say to download first. Shots `export-<w>.png`, `export-working-<w>.png`, `export-done-<w>.png`, `delete-first-<w>.png` in `DATA_EXPORT_OUT` (or a temp folder; never committed).
+
 **THE SPINE ON SHORT SCREENS (2026-12-17, UX walk card #40):** `shell-pages.mjs` gained a spine step
 (`SHELL_PAGES_ONLY=spine` runs it alone, under a minute after the build) in a Chrome that DRAWS scrollbars (headless
 Chrome hides them unless puppeteer's `--hide-scrollbars` is dropped, so a check without that never sees the bar): at

@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS "audit_log_ip_at" ON "audit_log" USING btree ("at") WHERE "audit_log"."ip" is not null;

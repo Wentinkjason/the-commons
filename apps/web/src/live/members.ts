@@ -19,7 +19,7 @@ const sameMember = (a: { type: string; id: string }, b: { type: string; id: stri
  * (inVoice, speaking, online) are client-side state the event doesn't carry, so they are kept.
  */
 function mergeMember(old: RoomMember, next: RoomMember): RoomMember {
-  const { inVoice, speaking, online, presence, presenceTurnHere } = old;
+  const { inVoice, speaking, online, presence, presenceTurnHere, wake } = old;
   return {
     ...next,
     ...(inVoice !== undefined ? { inVoice } : {}),
@@ -29,6 +29,8 @@ function mergeMember(old: RoomMember, next: RoomMember): RoomMember {
     // last one read until the panel's next re-read (RoomAgents.tsx useAgentPresence) unless the update carries one.
     // Card #21: its `presenceTurnHere` goes with it (kept with the kept presence, dropped with a new one).
     ...(next.presence === undefined && presence !== undefined ? { presence, ...(presenceTurnHere ? { presenceTurnHere } : {}) } : {}),
+    // Patch 1 (2026-12-22): its `wake` comes from the members list too, never on the event; kept the same way.
+    ...(next.wake === undefined && wake !== undefined ? { wake } : {}),
   };
 }
 

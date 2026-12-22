@@ -794,6 +794,16 @@ const DOORS: Record<string, Door> = {
     await noRoom(async () => (await person(app)).req("POST", "me/delete", { confirm: "DELETE" }), 204)(w);
     expect((await bearer(w.key, "POST", "me/delete", { confirm: "DELETE" })).statusCode).toBe(403);
   },
+  // DOWNLOAD MY DATA (2026-12-22): a person's own file. Their own rows may name the room by its id (their audit rows,
+  // the rooms list), but none of what others wrote there: the mod wrote nothing in it, so no line, card, doc or poll of
+  // the room's is in hers. The agent's key is 403.
+  "POST /api/v1/me/export": async (w) => {
+    const res = await w.m.req("POST", "me/export", { password: "correct horse battery" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.body).not.toContain(w.msgId);
+    expect(res.body).not.toContain(DOOR_TEXT);
+    expect((await bearer(w.key, "POST", "me/export", { password: "correct horse battery" })).statusCode).toBe(403);
+  },
   "DELETE /api/v1/me/tours": async (w) => {
     await noRoom((x) => x.p.req("DELETE", "me/tours"), 200)(w);
     expect((await bearer(w.key, "DELETE", "me/tours")).statusCode).toBe(403);

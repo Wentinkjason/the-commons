@@ -23,7 +23,9 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 let db: Db;
 let close: () => Promise<void>;
 let app: ReturnType<typeof buildApp>;
-let t = Date.parse("2026-12-04T12:00:00Z");
+// Starts at the real time, not a fixed date: games/notify.ts reads a challenge's 14-day lapse against the real clock
+// (a notification view has no app clock), so a fixed start read every fresh challenge as declined 14 days after it.
+let t = Date.now();
 beforeAll(async () => {
   ({ db, close } = await testDb());
   app = buildApp({ db, clock: () => new Date(t), badKeyLimiter: new LoginLimiter(100_000) });

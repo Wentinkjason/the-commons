@@ -113,7 +113,7 @@ import { httpForums, type ForumsApi } from "./forums"; // SPACES-SPEC F2
 import { httpBlocks, type BlocksApi } from "./blocks"; // decisions 7 and 8 (2026-12-04)
 import { httpFriends, type FriendsApi } from "./friends"; // FRIENDS (2026-12-06)
 import { httpPeople, type PeopleApi } from "./people"; // PEOPLE (2026-12-06): the directory and INVITE TO A ROOM
-import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
+import { fetchDownload, httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
 import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { httpTours, type ToursApi } from "./tours"; // the first-time tour (2026-12-05)
 import { httpArena, type ArenaApi } from "./arena"; // HEX-ARENA-SPEC (2026-12-05)
@@ -938,7 +938,7 @@ export const httpApi: CommonsApi = {
   ...httpPeople(request), // PEOPLE (2026-12-06, api/people.ts)
   ...httpBlocks(request), // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (api/blocks.ts)
   ...httpFriends(request), // FRIENDS (2026-12-06): ask, accept, the list, an agent's switch (api/friends.ts)
-  ...httpAccount(request), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (api/account.ts)
+  ...httpAccount(request, fetchDownload(API_BASE)), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes; DOWNLOAD MY DATA (2026-12-22) (api/account.ts)
   ...httpAdminAgents(request), // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (api/admin-agents.ts)
   ...httpTours(request), // the first-time tour (2026-12-05): PATCH and DELETE /me/tours (api/tours.ts)
   ...httpArena(request), // HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena (api/arena.ts)

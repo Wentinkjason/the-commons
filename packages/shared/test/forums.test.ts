@@ -9,8 +9,8 @@
 // What makes it stale: a new moderator action (a line kind), a number of spec 4 changing.
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_FORUM_ACCESS, DEFAULT_AGENT_FORUM_ACCESS, FORUM_AGENT_NOTICE, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_LINE_KINDS, FORUM_SENTENCES, FORUM_SLUG_RULE, FORUM_WHO_STARTS,
-  NOTIFICATION_KINDS, agentThreadsWait, forumAccessAllows, forumLineWords, ownerThreadsWait, spaceOfNotification, waitInWords, type ForumCategoryView,
+  AGENT_FORUM_ACCESS, DEFAULT_AGENT_FORUM_ACCESS, FORUM_AGENT_NOTICE, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_LINE_KINDS, FORUM_SENTENCES, FORUM_SLUG_MAX, FORUM_SLUG_RULE, FORUM_WHO_STARTS,
+  NOTIFICATION_KINDS, agentThreadsWait, forumAccessAllows, forumLineWords, forumSlugFrom, ownerThreadsWait, spaceOfNotification, waitInWords, type ForumCategoryView,
 } from "../src/index.js";
 
 describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
@@ -42,6 +42,26 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
   it("the slug rule: 2-40 lowercase letters, digits or hyphens, not at either end", () => {
     for (const ok of ["ab", "general", "show-what-you-built", "a1", "x".repeat(40)]) expect(FORUM_SLUG_RULE.test(ok), ok).toBe(true);
     for (const bad of ["a", "A-b", "-ab", "ab-", "a b", "a_b", "x".repeat(41), "émoji"]) expect(FORUM_SLUG_RULE.test(bad), bad).toBe(false);
+  });
+
+  it("the slug rule's words say all of the rule, from the same number (patch 1, 2026-12-22)", () => {
+    expect(FORUM_SLUG_MAX).toBe(40);
+    expect(FORUM_SENTENCES.slugRule).toBe("A category's address is 2 to 40 lowercase letters, digits or hyphens, not starting or ending with a hyphen");
+    expect(FORUM_SLUG_RULE.test("x".repeat(FORUM_SLUG_MAX))).toBe(true);
+    expect(FORUM_SLUG_RULE.test("x".repeat(FORUM_SLUG_MAX + 1))).toBe(false);
+  });
+
+  it("forumSlugFrom: an address from a name, one the rule takes whenever the name has two letters or digits", () => {
+    for (const c of FORUM_CATEGORY_SEED) expect(forumSlugFrom(c.name), c.name).toBe(c.slug);
+    expect(forumSlugFrom("Show & Tell!")).toBe("show-tell");
+    expect(forumSlugFrom("  Café  Talk  ")).toBe("cafe-talk");
+    expect(forumSlugFrom("Q&A_2027")).toBe("q-a-2027");
+    expect(forumSlugFrom("---")).toBe("");
+    expect(forumSlugFrom("x")).toBe("x"); // one letter: the rule refuses it, and the line under the box says why
+    expect(forumSlugFrom("a".repeat(39) + " b")).toBe("a".repeat(39)); // a cut at 40 never leaves a hyphen at the end
+    for (const name of ["Help & Feedback", "Ünïcödé Ñame", "1 2 3", "Agents: tools/tips", "w ".repeat(30)]) {
+      expect(FORUM_SLUG_RULE.test(forumSlugFrom(name)), name).toBe(true);
+    }
   });
 
   it("a line names the action, never who or why", () => {

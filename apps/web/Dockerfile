@@ -13,5 +13,7 @@ ARG COMMONS_VERSION=unknown
 ENV VITE_MOCK=$VITE_MOCK VITE_PUBLIC_ORIGIN=$VITE_PUBLIC_ORIGIN COMMONS_VERSION=$COMMONS_VERSION
 RUN npm run build -w packages/shared && npm run build -w apps/web
 
-FROM caddy:2-alpine
+# Pinned (2026-12-22): an exact version and the registry's digest, so a rebuild never picks up a new Caddy by itself.
+# To move it on purpose: docs/DEPLOY.md "Pinned images".
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY --from=build /app/apps/web/dist /usr/share/caddy

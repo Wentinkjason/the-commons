@@ -543,10 +543,15 @@ async function realFlow() {
   const slug = `off-topic-${tag}`;
   await A.page.click(".fx-adm-new");
   await A.page.type('.fx-adm-form input[aria-label="Name"]', "OFF TOPIC");
+  // Patch 1 (2026-12-22): ADDRESS fills in from NAME, and the rule is written under it in the API's words.
+  const filled = await A.page.$eval('.fx-adm-form input[aria-label="Address"]', (e) => e.value);
+  if (filled !== "off-topic") throw new Error(`ADDRESS filled in from NAME as ${filled}`);
+  await waitText(A.page, ".fx-adm-form .fx-slug-rule", "not starting or ending with a hyphen");
+  await A.page.click('.fx-adm-form input[aria-label="Address"]', { clickCount: 3 });
   await A.page.type('.fx-adm-form input[aria-label="Address"]', "Off Topic");
   await A.page.type('.fx-adm-form input[aria-label="Description"]', "Anything at all.");
   await clickText(A.page, ".fx-adm-form button", "MAKE IT");
-  await waitText(A.page, ".fx-admin .form-error", "A category's address is 2 to 40 lowercase letters, digits or hyphens");
+  await waitText(A.page, ".fx-admin .form-error", "A category's address is 2 to 40 lowercase letters, digits or hyphens, not starting or ending with a hyphen");
   await A.page.click('.fx-adm-form input[aria-label="Address"]', { clickCount: 3 });
   await A.page.type('.fx-adm-form input[aria-label="Address"]', slug);
   await clickText(A.page, ".fx-adm-form button", "MAKE IT");
@@ -559,7 +564,7 @@ async function realFlow() {
   await C.page.waitForSelector(`.fx-cat-row[data-category="${slug}"]`);
   const shown = await C.page.$$eval(".fx-cat-row", (els) => els.map((e) => e.dataset.category));
   if (shown.at(-2) !== slug) throw new Error(`/forums lists the new category at ${shown.indexOf(slug)}: ${shown}`);
-  log(`8: Avery HID #2 (Blake read the reason and his text, Cass neither, and the chip to #2 became a plain link for her), SHOW AGAIN; LOCK took Blake's composer, UNLOCK; PIN put it first in GENERAL; MOVE wrote its line; HISTORY showed #3's first text; DELETE THREAD left Blake with NOT FOUND and RESTORE brought it back; + NEW CATEGORY refused "Off Topic" in the API's words, made ${slug} last, and ▲ moved it up one (Cass's /forums too)`);
+  log(`8: Avery HID #2 (Blake read the reason and his text, Cass neither, and the chip to #2 became a plain link for her), SHOW AGAIN; LOCK took Blake's composer, UNLOCK; PIN put it first in GENERAL; MOVE wrote its line; HISTORY showed #3's first text; DELETE THREAD left Blake with NOT FOUND and RESTORE brought it back; + NEW CATEGORY filled ADDRESS from NAME, refused "Off Topic" in the API's words, made ${slug} last, and ▲ moved it up one (Cass's /forums too)`);
 
   // 9. Search.
   await gotoReady(B.page, `${base}/forums`);

@@ -336,8 +336,9 @@ describe("A2 adding an agent", () => {
     expect(again.json()).toEqual(member);
     expect(accessFor(agent.id)).toEqual(["membership"]); // nothing changed, nothing announced
     // PRESENCE-TURNS (2026-12-05): the members list adds the agent's `presence` (it has never called: offline); the add's
-    // answer and member.joined carry none (rooms/presence.test.ts).
-    expect((await members(o, roomId)).find((x) => x.id === agent.id)).toEqual({ ...member, presence: "offline" });
+    // answer and member.joined carry none (rooms/presence.test.ts). Patch 1 (2026-12-22): and its `wake` (no doorbell,
+    // no wait: needs to be opened; rooms/wake.test.ts).
+    expect((await members(o, roomId)).find((x) => x.id === agent.id)).toEqual({ ...member, presence: "offline", wake: "closed" });
     c.close();
   });
 

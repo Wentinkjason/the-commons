@@ -432,6 +432,8 @@ export const auditLog = pgTable("audit_log", {
   action: text("action").notNull(),
   roomId: uuid("room_id"),
   target: text("target"),
+  // The address the action came from. Set to NULL 90 days after `at` (audit/erase-ips.ts, the hourly sweep), or at once
+  // when the account is deleted (accounts/delete.ts). Readers must take NULL.
   ip: text("ip"),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   // Phase 2 A5b (migration 0004): ten-minute summary rows (agent.read, agent.denied, agent.auth.failed,
@@ -444,6 +446,9 @@ export const auditLog = pgTable("audit_log", {
   index("audit_log_actor_time").on(t.actorType, t.actorId, t.at),
   // A5b: GET /agents/:id/audit reads rows targeting `agent:<id>` as well as rows by it.
   index("audit_log_target_time").on(t.target, t.at),
+  // FIXES item 3 (2026-12-22, migration 0056): only rows still carrying an address, so the hourly 90-day erase
+  // (audit/erase-ips.ts) finds what is due without reading the rest; once the backlog is gone it holds ~90 days of rows.
+  index("audit_log_ip_at").on(t.at).where(sql`${t.ip} is not null`),
 ]);
 
 // Phase 2 A4b repair (migration 0006): secrets the server keeps across restarts and processes, by name. Today one row,

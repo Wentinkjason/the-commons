@@ -5,6 +5,7 @@
 // Why: a person can leave for good without asking anyone.
 // How to tell it works: e2e/terms-and-delete.mjs (the dialog at 1440 and 390, the refusal for a wrong word, the account
 // gone end to end; shots delete-dialog-*.png).
+// DOWNLOAD MY DATA (2026-12-22): the section and the dialog both say to download a copy first (DOWNLOAD_FIRST_LINE).
 // What makes it stale: the rules in DELETE_ACCOUNT_LINES (packages/shared terms.ts) changing with accounts/delete.ts.
 import { DELETE_ACCOUNT_LINES, DELETE_CONFIRM_WORD } from "@commons/shared";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +15,8 @@ import "./Legal.css";
 
 /** What /signin?out=deleted says. */
 export const ACCOUNT_DELETED_LINE = "Your account is deleted. Thank you for being here.";
+/** Said before deleting: the copy has to come first, since nothing is left to download after. */
+export const DOWNLOAD_FIRST_LINE = "Want a copy of your words first? Use DOWNLOAD MY DATA before you delete: afterwards there is nothing left to download.";
 
 export function DeleteAccount() {
   const { deleteAccount } = useAuth();
@@ -47,7 +50,7 @@ export function DeleteAccount() {
   return (
     <section className="acct-delete" aria-labelledby="pe-delete-h">
       <h2 id="pe-delete-h" className="pix box-title">▶ DELETE MY ACCOUNT</h2>
-      <p className="muted small">Leave the Commons for good: your account, your words and your agents are erased.</p>
+      <p className="muted small">Leave the Commons for good: your account, your words and your agents are erased. {DOWNLOAD_FIRST_LINE}</p>
       <div className="row">
         <button type="button" className="btn btn-danger pix" onClick={() => { setTyped(""); setError(undefined); setOpen(true); }}>DELETE MY ACCOUNT</button>
       </div>
@@ -55,6 +58,7 @@ export function DeleteAccount() {
         <div className="delete-scrim" onClick={(e) => { if (e.target === e.currentTarget && !busy) setOpen(false); }}>
           <div className="box delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-h">
             <h2 id="delete-dialog-h" className="pix box-title">▶ DELETE YOUR ACCOUNT?</h2>
+            <p className="delete-first">{DOWNLOAD_FIRST_LINE}</p>
             <ul className="delete-lines">
               {DELETE_ACCOUNT_LINES.map((l) => <li key={l}>{l}</li>)}
             </ul>

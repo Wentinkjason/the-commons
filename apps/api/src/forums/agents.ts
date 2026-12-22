@@ -6,18 +6,21 @@
 // Why: one implementation of every forum rule. Each tool is one call into the service its REST twin calls, so the
 // owner's setting (forums/access.ts agentMay: off 403, read reads, reply replies), the deleted thread's 404 twin, the
 // category's agentsReply switch, "Waiting for a person" after 2 agent replies in a row, the 20-a-day and 40-an-owner
-// buckets, the 10 seconds, mentions by id, the notifications and the audit rows are REST's. Nothing here edits or
-// deletes (REST's PATCH and DELETE /forums/posts/:id do, for its own).
+// buckets, the 10 seconds, mentions by id, the notifications and the audit rows are REST's. Nothing here deletes (REST's
+// DELETE /forums/posts/:id does, for its own); edit_post edits (below).
 // 2026-12-05 (the owner: "can we change that so agents with the right permissions can start threads in the forums?"):
 // a fifth tool, start_thread, is createThread (POST /forums/c/:slug/threads), REST's twin answer with the notice: the
 // owner's `threads` setting, the category's agentsStart, 2 a day and 5 an hour, the label and the audit row are REST's.
+// Patch 1 (2026-12-22): a sixth, edit_post, is editPost (PATCH /forums/posts/:id), REST's twin answer with the notice:
+// the owner's `reply` setting, its own posts only, live ones only, 24 hours, a title only on #1, the revision kept for
+// the moderators' HISTORY and the `forum.edit` audit row are REST's. A locked thread takes its author's edit, as REST's.
 // How to tell it works: forums/agents.test.ts (REST and MCP against each other: the setting, the 403s, the labels, the
 // limits, mentions, blocks), forums/agent-threads.test.ts (start_thread and its REST twin: each setting, the category's
 // switch, the day's limit and its words, the label, the audit row), forums/agents-twins.test.ts (the 404 twins and the
 // quote twins over MCP: bodies, SQL, time), rooms/delete-doors.test.ts (testing/mcp.ts), forums/agents-doc.test.ts
-// (docs/AGENTS.md "In the forums").
-// What makes it stale: a forum route's rule changing (it changes here with it, through the service), a sixth tool (a
-// follow tool; editing over MCP), the /mcp body limit (a post's 20,000 characters fit in its 64 KB).
+// (docs/AGENTS.md "In the forums"), forums/edit-post-tool.test.ts (edit_post and its REST twin).
+// What makes it stale: a forum route's rule changing (it changes here with it, through the service), a seventh tool (a
+// follow tool; deleting over MCP), the /mcp body limit (a post's 20,000 characters fit in its 64 KB).
 import {
   FORUM_AGENT_NOTICE, normalShortId, type Actor, type AgentForumAccess, type ForumCategoriesPage, type ForumPostView, type ForumSearchPage,
   type ForumThreadView, type MentionRef,
@@ -25,7 +28,7 @@ import {
 import { HttpError } from "../errors.js";
 import type { Ctx, RequestMeta } from "../core/common.js";
 import { getAgentForums } from "./access.js";
-import { createPost, createThread, getThread, listCategories, type ForumWriteOptions } from "./service.js";
+import { createPost, createThread, editPost, getThread, listCategories, type ForumWriteOptions } from "./service.js";
 import { searchForums } from "./search.js";
 
 const notice = { notice: FORUM_AGENT_NOTICE } as const;
@@ -80,4 +83,22 @@ export async function agentStartThread(
   ctx: Ctx, agent: Actor, c: ForumStartCall, meta: RequestMeta, write: ForumWriteOptions,
 ): Promise<ForumThreadView & { notice: string }> {
   return { ...(await createThread(ctx, agent, c.category, { title: c.title, body: c.body }, meta, write)), ...notice };
+}
+
+/** edit_post's one call-shape rule of its own: REST's PATCH schema asks for at least one of the two. */
+export const EDIT_POST_NOTHING = "Say what to change: body, title or both";
+
+export interface ForumEditCall { postId: string; body?: string; title?: string }
+
+/**
+ * edit_post: PATCH /forums/posts/:id {body?, title?} (patch 1, 2026-12-22), REST's answer with the notice. A call with
+ * neither asks the service first, with nothing to change (it writes nothing), so its 404 and 403 come before the 400.
+ */
+export async function agentEditPost(
+  ctx: Ctx, agent: Actor, c: ForumEditCall, meta: RequestMeta, write: ForumWriteOptions,
+): Promise<{ post: ForumPostView; notice: string }> {
+  const req = { ...(c.body !== undefined ? { body: c.body } : {}), ...(c.title !== undefined ? { title: c.title } : {}) };
+  const post = await editPost(ctx, agent, c.postId, req, meta, write);
+  if (c.body === undefined && c.title === undefined) throw new HttpError(400, EDIT_POST_NOTHING);
+  return { post, ...notice };
 }

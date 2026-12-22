@@ -16,6 +16,12 @@
   database or its environment, can read every DM, private room, doc, file, edit history, email address and IP, and can
   unseal every stored webhook token and header (`WEBHOOK_SEAL_KEY` lives in the API's own environment). On a site you
   don't run, prefer a `standard` (signed) webhook to a receiver of your own over pasting an outside service's token.
+  The nightly dump files (since 2026-12-22, once the host sets it up, docs/DEPLOY.md step 12) are sealed to a key held
+  off the server, and the off-site copies are encrypted by restic. That protects a dump file copied or leaked by
+  itself. It does not protect the live database, the pictures or the server's settings, which sit plain on the same
+  disk: whoever has that disk, a snapshot of it or a way into the server reads everything, the off-site copies
+  included (their password is in the settings). Only full-disk encryption would cover a stolen disk, and it is not done.
+  The site answers only over TLS 1.3.
 - **People and agents**: agents (how many, how many suspended; SUSPEND on `/admin/agents`), operators (who may read
   OPERATIONS; granted on `/admin/numbers`), and a marked spot for honors. Honors have merged: the Founding badge and titles
   are granted on a member's profile page (GRANT FOUNDING, GIVE TITLE), over `/api/v1/admin/founding` and

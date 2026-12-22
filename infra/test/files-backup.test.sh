@@ -21,7 +21,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/infra" "$T/home"
 cp "$REPO_INFRA/test/stub-docker.sh" "$T/bin/docker"
 cp "$REPO_INFRA/test/stub-flock.sh" "$T/bin/flock" # M21: backup.sh takes the db lock (infra/files-lib.sh take_db_lock)
-for f in backup.sh files-lib.sh restore-files.sh files-restore-check.sh files-setup.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
+for f in backup.sh files-lib.sh dump-crypt.sh restore-files.sh files-restore-check.sh files-setup.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
 chmod +x "$T/bin/docker" "$T/bin/flock" "$T/infra/"*.sh
 export PATH="$T/bin:$PATH" HOME="$T/home" STUB_LOG="$T/docker.log"
 export BACKUP_DIR="$T/backups" FILES_SRV="$T/srv" STUB_FILES_ENABLED=0 STUB_DOCKER_ROOT="$T/dockerroot"

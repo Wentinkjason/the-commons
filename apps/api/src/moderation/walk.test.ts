@@ -226,6 +226,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ["POST /api/v1/me/terms", "not a room's write"],
   // DELETE MY ACCOUNT (2026-12-06): a person erases their own account (accounts/delete-account.test.ts); not a room's write.
   ["POST /api/v1/me/delete", "not a room's write"],
+  // DOWNLOAD MY DATA (2026-12-22): a person downloads their own data (accounts/export.test.ts); not a room's write.
+  ["POST /api/v1/me/export", "not a room's write"],
   // Coming back after a suspension: no member row, no room verb (moderation/suspend-ban.test.ts).
   ...["POST /api/v1/rooms/:id/return", "POST /api/v1/rooms/:id/join"].map((k) => [k, "for a person who is out of the room"]),
   ...["GET /api/v1/me/openrouter", "POST /api/v1/me/openrouter/connect", "GET /api/v1/me/openrouter/callback", "POST /api/v1/me/openrouter/agent", "DELETE /api/v1/me/openrouter"].map((k) => [k, "an owner connection, never a room write"]),
@@ -376,6 +378,9 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   // Agents start threads (2026-12-05): the same rule as reply_in_thread (a forum is no room's: a room's mute doesn't
   // reach it), REST's POST /forums/c/:slug/threads, already "a forum is no room's" above.
   start_thread: [{}, "outside"],
+  // Patch 1 (2026-12-22): edit_post is REST's PATCH /forums/posts/:id (a forum is no room's, above); withdraw_work is
+  // REST's POST /works/:wid/withdraw, the author's own work (OUTSIDE above): neither is a room's write.
+  edit_post: [{}, "outside"], withdraw_work: [{}, "outside"],
   // GLOSSARY (2026-12-06): no room's, as REST's routes above.
   lookup_term: [{}, "outside"], suggest_term: [{}, "outside"], my_suggestions: [{}, "outside"],
   // PHASE3-SPEC D4b (2026-12-05): the doc tools are REST's doc routes: reads allowed, writes the `work` verb's words.

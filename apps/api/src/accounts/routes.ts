@@ -40,6 +40,7 @@ import type { AgentLimits } from "../core/limits.js";
 import { msClock, realClock, type Clock } from "../core/clock.js";
 import { OAUTH_OPEN_PATHS } from "../oauth/paths.js";
 import { OAUTH_SECRET_IN_URL, oauthSecretsInUrl, revokeLeakedOAuth } from "../oauth/service.js";
+import { eraseOldAuditIps, eraseOldKeyIps } from "../audit/erase-ips.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -53,7 +54,8 @@ declare module "fastify" {
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** Card #25 point 3: the writes a person who hasn't agreed yet may still make (with every /api/v1/auth/ route). */
-const TERMS_OPEN = new Set(["/api/v1/me/terms", "/api/v1/me/delete"]);
+// DOWNLOAD MY DATA (2026-12-22): open too, so someone who won't agree to new terms can still take a copy before leaving.
+const TERMS_OPEN = new Set(["/api/v1/me/terms", "/api/v1/me/delete", "/api/v1/me/export"]);
 const LIVE_PATH = "/ws"; // live/hub.ts LIVE_PATH, spelled here as READY_URL is
 const HEALTH_URL = "/api/v1/health";
 const READY_URL = "/api/v1/ready"; // core/ready.ts (M18); spelled here so accounts doesn't import core/ready's fs read
@@ -92,8 +94,9 @@ export interface AccountsOptions {
   /** The first-time tour: PATCH and DELETE /me/tours together, per person (default TOUR_WRITES_PER_HOUR an hour). */
   tourLimiter?: LoginLimiter;
   /**
-   * Decision 11: how often ended sessions and expired reset codes are swept (default hourly, and once at start); 0 runs
-   * no sweep at all (tests that count statements; accounts/session-cap.test.ts calls sweepSessions itself).
+   * Decision 11: how often ended sessions and expired reset codes are swept, and old addresses erased (audit/erase-ips.ts;
+   * default hourly, and once at start); 0 runs no sweep at all (tests that count statements; accounts/session-cap.test.ts
+   * calls sweepSessions itself).
    */
   sessionSweepMs?: number;
   /**
@@ -160,16 +163,28 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
 
   // Decision 11: ended sessions and expired reset codes are swept at start and then hourly (a row nobody presents again
   // used to stay for good). Logged, never failing startup; the timer doesn't keep the process alive.
+  // FIXES item 3 (2026-12-22): the same sweep erases addresses IP_KEEP_DAYS (90) old (audit/erase-ips.ts). Each step
+  // runs on its own: one that throws is logged and the others still run (audit/erase-ips.test.ts).
   const sweepMs = opts.sessionSweepMs ?? SESSION_SWEEP_MS;
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  const sweepSteps: [string, (at: Date) => Promise<object | null>][] = [
+    ["sessions", async (at) => { const n = await sweepSessions(db, at); return n ? { sessions: n } : null; }],
+    ["reset codes", async (at) => { const n = await sweepResetCodes(db, at.getTime()); return n ? { resetCodes: n } : null; }],
+    ["audit addresses", async (at) => { const r = await eraseOldAuditIps(db, at); return r.erased ? { auditAddresses: r.erased, more: r.more } : null; }],
+    ["key addresses", async (at) => {
+      const r = await eraseOldKeyIps(db, at);
+      return r.agentKeys || r.oauthGrants || r.oauthClients ? { keyAddresses: r } : null;
+    }],
+  ];
   const sweep = async () => {
-    try {
-      const at = clock();
-      const n = await sweepSessions(db, at);
-      const c = await sweepResetCodes(db, at.getTime());
-      if (n || c) app.log.info({ sessions: n, resetCodes: c }, "swept ended sessions and expired reset codes");
-    } catch (err) {
-      app.log.error({ err }, "session sweep failed; it runs again in an hour");
+    const at = clock();
+    for (const [name, step] of sweepSteps) {
+      try {
+        const done = await step(at);
+        if (done) app.log.info(done, `swept ${name}`);
+      } catch (err) {
+        app.log.error({ err }, `sweep of ${name} failed; it runs again in an hour`);
+      }
     }
   };
   if (sweepMs > 0) {

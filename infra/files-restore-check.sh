@@ -56,6 +56,9 @@ if [ "$source" = restic ]; then
     else
       fail "the snapshot's dump ${dump##*/} differs from $BACKUP_DIR/${dump##*/}"
     fi
+  elif in_box_sh '[ -f "$1" ]' "/backups/${dump##*/}.age"; then
+    # 2026-12-22: the local copy is sealed (infra/dump-crypt.sh); this box can't open it, so it isn't compared here.
+    dump_line="; its dump ${dump##*/} is in $BACKUP_DIR only encrypted (${dump##*/}.age), not compared (off the box: infra/dump-crypt.sh check)"
   else
     dump_line="; its dump ${dump##*/} is no longer in $BACKUP_DIR (older than the newest 14), not compared"
   fi
