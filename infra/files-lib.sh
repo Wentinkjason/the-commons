@@ -70,7 +70,7 @@ take_db_lock() {
 # Is the running API's FILES_ENABLED off? (unset, 0 or false; also true when the api container isn't running.)
 api_files_off() {
   local v
-  if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx api; then return 0; fi
+  if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -x api > /dev/null; then return 0; fi
   v="$("${COMPOSE[@]}" exec -T api sh -c 'printf %s "${FILES_ENABLED:-}"' 2>/dev/null)" || return 1
   v="$(printf %s "$v" | tr '[:upper:]' '[:lower:]')"
   [ -z "$v" ] || [ "$v" = 0 ] || [ "$v" = false ]

@@ -269,7 +269,8 @@ describe("X1 board tools: the same as REST", () => {
     for (const c of await db.select({ id: cardComments.id, cardId: cardComments.cardId }).from(cardComments).where(inArray(cardComments.cardId, [X, Y]))) {
       swap.set(c.id, "COMMENT");
     }
-    const DROP = new Set(["at", "createdAt", "updatedAt", "editedAt", "readAt", "position", "rev", "number", "cardNumber", "seq", "version"]);
+    const DROP = new Set(["at", "createdAt", "updatedAt", "editedAt", "readAt", "position", "rev", "number", "cardNumber", "seq", "version",
+      "ipSalt", "ipCommit"]); // audit chain (0057): a random salt per row, so its commitment differs too
     // `version` is the same for both (1); it is dropped with the rest only because a twin compare is about shape.
     const shape = (v: unknown, key = ""): unknown => {
       if (v instanceof Date) return "DATE";

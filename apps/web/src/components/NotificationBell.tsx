@@ -38,8 +38,12 @@
 // Every message rings (2026-12-05, the owner): kind `message`, one line a room renewed in place as it talks (the reducer's
 // same-id rule replaces the listed copy), read as roomMessageLine says; a click opens the room. The room's ⚙ / ⋯ menu
 // turns a room down to MENTIONS ONLY (RoomNotify.tsx).
+// Key expiry (2026-12-22): agent.key_expiring reads "{agent}'s key expires {date}: ROTATE KEY on YOUR AGENTS"
+// (agents-state.ts keyExpiringLine) and opens YOUR AGENTS; a closed one (the key replaced since) opens nothing.
 import type { NotificationView } from "@commons/shared";
 import { webhookPausedLine } from "../pages/webhook-state";
+import { keyExpiringLine } from "../pages/agents-state";
+import { formatWhen } from "./when";
 import { forumNoticeHref, forumNoticeLine } from "../forums/forum-state";
 import { fileRemovedLine, sentPictures } from "../attach/feed-rules";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -57,6 +61,9 @@ import { announceRoomJoined, roomInviteLine } from "../people/people-rules"; // 
 
 const PAGE = 30;
 
+/** Key expiry (2026-12-22): the date in agent.key_expiring's line, as YOUR AGENTS shows it. */
+const KEY_DATE = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+
 /** One line of text for a notification; plain strings only. `did` is what happened, by kind (B5: an assignment). */
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
   if (n.kind === "moderation") { // MOD-CONTROLS-SPEC: the whole sentence is mod-rules.ts bellWords (the reason as its text)
@@ -68,6 +75,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind.startsWith("library.")) return libraryLine(n); // SPACES-SPEC L2
   if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
   if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
+  if (n.kind === "agent.key_expiring") return keyExpiringLine(n, (iso) => formatWhen(KEY_DATE, iso)); // key expiry
   if (n.kind.startsWith("forum.")) return forumNoticeLine(n); // SPACES-SPEC F2
   if (n.kind === "dm.request") return dmRequestLine(n); // decision 8 (2026-12-04)
   if (n.kind === "message") return roomMessageLine(n); // every message rings (2026-12-05)
@@ -321,7 +329,7 @@ export function NotificationBell({ meId }: { meId: string }) {
       nav(`/games/m/${n.matchId}`); // G2: the match itself
       return;
     }
-    if (n.kind === "agent.webhook_paused" && !n.closed) {
+    if ((n.kind === "agent.webhook_paused" || n.kind === "agent.key_expiring") && !n.closed) {
       setOpen(false);
       nav("/agents"); // W2: the agent's card says why and what to do
       return;
@@ -383,7 +391,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const acts = friendActions(n); // FRIENDS (2026-12-06)
               return (
                 <li key={n.id} data-kind={n.kind}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.kind === "account.reset_code" || n.kind === "moderation" || n.dmRequest === "open" || n.inviteState === "open" || n.kind.startsWith("friend.")) && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.kind === "agent.key_expiring" || n.kind === "account.reset_code" || n.kind === "moderation" || n.dmRequest === "open" || n.inviteState === "open" || n.kind.startsWith("friend.")) && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

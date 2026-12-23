@@ -18,6 +18,15 @@
 // counts one more in live/hub.ts, through the same AgentLimits (live/agents-limits.test.ts).
 // Outside review 2026-12-02, H7: the key-in-URL lookup is bounded (URL_KEYS_LOOKED_UP tokens, and the bad-key limiter
 // counts and then skips probes that match no live key; agents/url-key-probes.test.ts). The 400 itself is unchanged.
+// Key expiry (2026-12-22, an outside security review): a key past its owner-set end is refused here, after the hash and
+// the address pin matched (so only the key's holder, from an allowed address, learns anything) and before suspension: 401
+// with keyExpiredText (what happened, when, and that only the owner can make a new key) and `keyExpiredAt`, counted as a
+// bad key like any dead one. req.reauth checks the end again, and req.agentKeyExpiresAt carries it to the doors that
+// stay open (live/hub.ts closes a socket at it; chat/wait.ts ends a wait at it). agents/key-expiry.test.ts.
+// Since the same day (the lead's decision) an OAuth access token is refused too once its agent's key has ended
+// (oauthKeyEndedText, 401, counted as a bad bearer), here and in its req.reauth, and carries the key's end to an open wait;
+// the token endpoint refuses its refresh tokens and codes (oauth/service.ts). An agent with no end or no key is untouched.
+// agents/key-expiry-oauth.test.ts.
 // What makes it stale: a second API process (the bad-key limiter and the call counter are in memory per process).
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -27,7 +36,7 @@ import { agents, auditLog } from "../db/schema.js";
 import { audit } from "../core/common.js";
 import { HttpError } from "../errors.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { findAgentByKey, findAgentsByKeys, looksLikeKey, lookupKey, type AgentRow } from "./keys.js";
+import { findAgentByKey, findAgentsByKeys, keyEnded, keyExpired, looksLikeKey, lookupKey, NO_KEY_COLUMNS, type AgentRow } from "./keys.js";
 import type { EventBus } from "../live/bus.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
 import type { AgentLimits } from "../core/limits.js";
@@ -39,7 +48,33 @@ declare module "fastify" {
     /** Default deny: an agent reaches a route only when it says `config: {agents: true}` (PHASE2-SPEC A1b). */
     agents?: boolean;
   }
+  interface FastifyRequest {
+    /**
+     * Key expiry (2026-12-22): when the key this agent request was authenticated with stops working, or null (no end, a
+     * person). An OAuth access token carries its agent's key end too (its sign-ins end with the key). Set by
+     * authenticateAgent; the socket and the wait use it to stop at that moment.
+     */
+    agentKeyExpiresAt: Date | null;
+  }
 }
+
+/**
+ * Key expiry (2026-12-22): the refusal for a key past its owner-set end. Told only to a caller holding the whole key
+ * from an allowed address (a stranger's guess is still INVALID_KEY), so it may say what happened and who can fix it.
+ */
+export const keyExpiredText = (at: Date) =>
+  `This agent key expired at ${at.toISOString()}, the end its owner chose when making it. Only the agent's owner can make ` +
+  `a new key (YOUR AGENTS, ROTATE KEY); retrying this one won't work`;
+/** The 401 body for an expired key: the sentence, and the end as data. */
+export const keyExpiredBody = (at: Date) => ({ error: keyExpiredText(at), keyExpiredAt: at.toISOString() });
+/**
+ * Key expiry meets MCP OAuth (2026-12-22, the lead's decision): an app signed in as an agent stops when the agent's key
+ * reaches its end. Told only to the holder of a live access token for that agent.
+ */
+export const oauthKeyEndedText = (at: Date) =>
+  `This agent's key expired at ${at.toISOString()}, the end its owner chose, and apps signed in as the agent (OAuth) stopped ` +
+  `with it. Only the agent's owner can make a new key (YOUR AGENTS, ROTATE KEY) and then connect this app again`;
+const oauthKeyEndedBody = (at: Date) => ({ error: oauthKeyEndedText(at), keyExpiredAt: at.toISOString() });
 
 export const INVALID_KEY = "Invalid agent key";
 export const USE_HTTPS = "Use HTTPS";
@@ -130,7 +165,7 @@ export async function revokeLeakedKeys(
     const done = await db.transaction(async (tx) => {
       const [hit] = await tx
         .update(agents)
-        .set({ keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+        .set({ ...NO_KEY_COLUMNS })
         .where(and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!)))
         .returning({ id: agents.id });
       if (!hit) return false; // rotated or revoked meanwhile: the leaked key was already dead
@@ -214,18 +249,23 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   }
   let failed = false;
   try {
-    return await checkAgentKey(deps, req, reply, ip, () => {
+    // Key expiry (2026-12-22): an expired key is a dead key too (counted), with its own words.
+    return await checkAgentKey(deps, req, reply, ip, (body: object = { error: INVALID_KEY }) => {
       failed = true;
-      return reply.code(401).send({ error: INVALID_KEY });
+      return reply.code(401).send(body);
     }, apiKey);
   } finally {
     deps.badKeys.settle(ip, failed);
   }
 }
 
-/** authenticateAgent's checks after the bad-key gate; `bad` answers the one 401 and marks the try as a bad key. */
+/**
+ * authenticateAgent's checks after the bad-key gate; `bad` answers 401 (the one INVALID_KEY unless given another body)
+ * and marks the try as a bad key.
+ */
+type Bad = (body?: object) => FastifyReply;
 async function checkAgentKey(
-  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: () => FastifyReply, apiKey?: string,
+  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: Bad, apiKey?: string,
 ) {
   const header = req.headers.authorization;
 
@@ -257,6 +297,9 @@ async function checkAgentKey(
     authRefusals.set(req, { agentId: row.id, why: "wrong_address" });
     return bad();
   }
+  // Key expiry (2026-12-22): after the hash and the pin (only the key's holder, from an allowed address, hears it), before
+  // suspension (a dead key says nothing of its agent's standing). On the app clock.
+  if (keyExpired(row, msOf({ now: deps.now }))) return bad(keyExpiredBody(row.keyExpiresAt!));
   if (row.status !== "active") {
     authRefusals.set(req, { agentId: row.id, why: "suspended" }); // A5b: counted as agent.denied 403
     // Repair (2026-12-02): a suspended key's tries spend its calls too (300 a minute, then 429), so it can't send
@@ -269,6 +312,7 @@ async function checkAgentKey(
   req.user = null;
   req.sessionId = null;
   req.sessionExpiresAt = null;
+  req.agentKeyExpiresAt = row.keyExpiresAt ?? null; // key expiry: the socket and the wait stop at it
   // Test crew run 2, bug 2: core/edge.ts runs this once a write's body is in. A key rotated, revoked or deleted, an
   // address dropped from allowed_cidrs, or a suspension while the body was on its way answers what this hook would
   // answer now. Not counted as a bad bearer: the key was good when the request began.
@@ -276,6 +320,11 @@ async function checkAgentKey(
     const again = await findAgentByKey(deps.db, key);
     if (!again || again.id !== row.id || again.status === "deleted" || !ipAllowed(ip, again.allowedCidrs)) {
       throw new HttpError(401, INVALID_KEY);
+    }
+    // Key expiry (2026-12-22): a key that reached its end while the body, the socket or the wait was open.
+    if (keyExpired(again, msOf({ now: deps.now }))) {
+      const { error, ...rest } = keyExpiredBody(again.keyExpiresAt!);
+      throw new HttpError(401, error, undefined, rest);
     }
     if (again.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
   };
@@ -303,7 +352,7 @@ async function checkAgentKey(
  * Last use goes on the grant (the owner's list shows it), not on the key's columns.
  */
 async function checkAccessToken(
-  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: () => FastifyReply, token: string,
+  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: Bad, token: string,
 ) {
   if (!isSecureRequest(req)) return reply.code(400).send({ error: USE_HTTPS });
   const clock = { now: deps.now };
@@ -314,6 +363,9 @@ async function checkAccessToken(
     authRefusals.set(req, { agentId: row.id, why: "wrong_address" });
     return bad();
   }
+  // Key expiry meets OAuth (2026-12-22, the lead's decision): from the agent's key end on, its sign-ins stop too. Read at
+  // use on the app clock. An agent with no end, or no key, is untouched here.
+  if (keyEnded(row, msOf(clock))) return bad(oauthKeyEndedBody(row.keyExpiresAt!));
   if (row.status !== "active") {
     authRefusals.set(req, { agentId: row.id, why: "suspended" });
     deps.limits?.call(row.id);
@@ -323,10 +375,16 @@ async function checkAccessToken(
   req.user = null;
   req.sessionId = null;
   req.sessionExpiresAt = null;
+  // The key's end, so a wait still open on this token ends at it (chat/wait.ts); the token's own hour is its own.
+  req.agentKeyExpiresAt = row.keyHash ? row.keyExpiresAt ?? null : null;
   req.reauth = async () => {
     const again = await resolveAccessToken(deps.db, token, msOf(clock));
     if (!again || again.agent.id !== row.id || again.agent.status === "deleted" || !ipAllowed(ip, again.agent.allowedCidrs)) {
       throw new HttpError(401, INVALID_KEY);
+    }
+    if (keyEnded(again.agent, msOf(clock))) {
+      const { error, ...rest } = oauthKeyEndedBody(again.agent.keyExpiresAt!);
+      throw new HttpError(401, error, undefined, rest);
     }
     if (again.agent.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
   };

@@ -25,6 +25,7 @@ import {
   agentWebhooks, agents, auditLog, invites, messages, oauthClients, oauthCodes, oauthGrants, oauthTokens, passwordResets, sessions, users,
 } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { grantSiteAdmin, revokeSiteAdmin } from "../admin/site-admin.js";
 import { DOC_ROOT, DocStore } from "../docs/store.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 
@@ -126,6 +127,11 @@ describe("DOWNLOAD MY DATA", () => {
     await db.insert(oauthTokens).values({ tokenHash: "OAUTH-TOKEN-HASH", grantId: grant.id, kind: "access", createdAt: at, expiresAt: new Date(at.getTime() + 3600_000) });
     await db.insert(oauthCodes).values({ codeHash: "OAUTH-CODE-HASH", grantId: grant.id, redirectUri: "https://app.example.org/cb", codeChallenge: "CHALLENGE-MARK", expiresAt: new Date(at.getTime() + 60_000) });
 
+    // 2026-12-22: made a site admin at the shell and the flag taken away again (admin/site-admin.ts): two audit rows about
+    // her whose actor column is hers, though the shell did it.
+    expect((await grantSiteAdmin(db, adaEmail)).result).toBe("made");
+    expect((await revokeSiteAdmin(db, adaEmail)).result).toBe("taken");
+
     const res = await exportOf(ada);
     expect(res.statusCode, res.body).toBe(200);
     expect(String(res.headers["content-type"])).toMatch(/^application\/json/);
@@ -161,6 +167,14 @@ describe("DOWNLOAD MY DATA", () => {
     // Her audit rows carry her address; this export's own row is there.
     expect(s.audit.items.some((r: { action: string; address?: string }) => r.action === "account.export" && r.address === ADA_IP)).toBe(true);
     expect(s.audit.items.filter((r: { who: unknown }) => r.who !== "you").every((r: object) => !("address" in r))).toBe(true);
+    // The shell's rows about her say the shell did it, not "you", and carry no address.
+    const shellRows = s.audit.items.filter((r: { action: string }) => r.action.startsWith("site_admin."));
+    expect(shellRows).toHaveLength(2); // the section is in id order, not time order
+    expect(shellRows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "site_admin.grant.shell", who: "the server's shell", target: `user:${ada.id}` }),
+      expect.objectContaining({ action: "site_admin.revoke.shell", who: "the server's shell", target: `user:${ada.id}` }),
+    ]));
+    expect(shellRows.every((r: object) => !("address" in r))).toBe(true);
 
     // Another member's words, email, name and address: nowhere in the file.
     const beaRow = (await db.select().from(users).where(eq(users.id, bea.id)))[0];

@@ -77,6 +77,9 @@ describe("the state line: six sentences", () => {
   it("Off with no key, and off while suspended", () => {
     expect(stateLine("Juno", hook({ state: "off", offReason: "no_key" }), T))
       .toBe("Off: Juno has no key, so it couldn't read anyway. NEW KEY turns notices back on.");
+    // Key expiry (2026-12-22): a key past its end is no_key to the API; the card offers ROTATE KEY then, and the line says so.
+    expect(stateLine("Juno", hook({ state: "off", offReason: "no_key" }), T, undefined, true))
+      .toBe("Off: Juno's key has expired, so it couldn't read anyway. ROTATE KEY turns notices back on.");
     expect(stateLine("Juno", hook({ state: "off", offReason: "suspended" }), T)).toBe("Off while Juno is suspended.");
   });
 });

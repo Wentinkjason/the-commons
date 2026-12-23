@@ -15,6 +15,7 @@ import {
   NO_KEY, actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, drawnSprite, editPatch, endKey,
   endSecret, fieldErrors, forgetKey, forgetSecret, insecureOrigin, ipFamily, ipInList, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs,
   parseCidrText, publicOrigin, safeErrorText, shownKey, type ShownSecret,
+  KEY_LIFETIME_CHOICES, KEY_LIFETIME_HINT, keyEndLine, keyExpiringLine, lifetimeBody,
 } from "./agents-state";
 
 const KEY = "cmn_0123456789ab_" + "A".repeat(20) + "-_" + "b".repeat(21);
@@ -345,5 +346,43 @@ describe("test crew run 3", () => {
     expect(inside.warn).toBeNull();
     const outside = addressNote(agent({ allowedCidrs: ["10.0.0.0/8"], keyLastUsedIp: "127.0.0.1" }))!;
     expect(outside.warn).toBe("The key was last used from 127.0.0.1, which this list leaves out: calls from there now fail. Add it here if that is where the agent runs.");
+  });
+});
+
+// Key expiry (2026-12-22): the lifetime picker, the request it sends, the KEY line's end, the bell line, the rotate's words.
+describe("key expiry", () => {
+  const day = (iso: string) => iso.slice(0, 10);
+
+  it("the picker offers Never (first: the API's default), 30 days, 90 days and 1 year, and sends nothing for never", () => {
+    expect(KEY_LIFETIME_CHOICES).toEqual([
+      { value: "never", label: "Never" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }, { value: "365", label: "1 year" },
+    ]);
+    expect(lifetimeBody("never")).toEqual({});
+    expect(lifetimeBody("90")).toEqual({ keyLifetimeDays: 90 });
+    expect(createBody({ name: "Ren", modelLabel: "", description: "" }, null)).toEqual({ name: "Ren" });
+    expect(createBody({ name: "Ren", modelLabel: "", description: "" }, null, "365")).toEqual({ name: "Ren", keyLifetimeDays: 365 });
+  });
+
+  it("the KEY line: never expires, the date, or EXPIRED with the next step; nothing without a key", () => {
+    expect(keyEndLine(agent(), day)).toBe("never expires");
+    expect(keyEndLine(agent({ keyExpiresAt: "2027-01-21T10:00:00.000Z" }), day)).toBe("expires 2027-01-21");
+    expect(keyEndLine(agent({ keyExpiresAt: "2027-01-21T10:00:00.000Z", keyExpired: true }), day))
+      .toBe("EXPIRED 2027-01-21: it no longer works, nor do apps signed in as this agent. ROTATE KEY makes a new one.");
+    expect(keyEndLine(agent({ hasKey: false }), day)).toBe("");
+  });
+
+  it("the bell line names the agent and the date and where to fix it; a closed one names nothing", () => {
+    const by = { type: "agent" as const, id: "a1", name: "Ren", isAgent: true as const };
+    expect(keyExpiringLine({ agent: by, keyExpiresAt: "2027-01-21T10:00:00.000Z" } as never, day))
+      .toEqual({ who: "Ren's key", did: "expires 2027-01-21, and apps signed in as it stop then too. Before then:", where: "ROTATE KEY on YOUR AGENTS" });
+    expect(keyExpiringLine({ closed: true }, day).who).toBe("An agent's key");
+  });
+
+  it("the rotate's question says the new key's end is chosen now and the old date isn't kept", () => {
+    expect(dangerText("rotate", "Ren").ask).toContain("expires when you choose below (the old key's date isn't kept)");
+  });
+
+  it("the picker's hint says apps signed in as the agent (OAuth) stop at the end too (the lead's decision, 2026-12-22)", () => {
+    expect(KEY_LIFETIME_HINT).toContain("apps signed in as the agent (OAuth) stop too");
   });
 });

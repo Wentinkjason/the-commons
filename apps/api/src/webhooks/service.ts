@@ -22,7 +22,7 @@ import {
 import { agentWebhookNotices, agentWebhooks, agents } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
-import { nowOf, stamp } from "../core/clock.js";
+import { msOf, nowOf, stamp } from "../core/clock.js";
 import { limitKey, RateLimitError } from "../core/limits.js";
 import { AGENT_NOT_FOUND, ownAgent, toAgentView } from "../agents/service.js";
 import type { AgentRow } from "../agents/keys.js";
@@ -37,7 +37,8 @@ import { WEBHOOK_SAVE_PERSON, WEBHOOK_TEST_AGENT } from "./limits.js";
 
 export interface WebhookDeps { ctx: Ctx; sender: WebhookSender; publicOrigin?: string }
 
-const view = (a: AgentRow, w: WebhookRow | undefined): AgentView => toAgentView(a, w ? toWebhookView(w, a) : undefined);
+/** `nowMs` (key expiry, 2026-12-22): the app clock, so an expired key reads expired and its webhook off. */
+const view = (a: AgentRow, w: WebhookRow | undefined, nowMs: number): AgentView => toAgentView(a, w ? toWebhookView(w, a, nowMs) : undefined, nowMs);
 
 /** A bucket's refusal in the route's own words (429 {error, retryAfter} and Retry-After). */
 function hitOr429(ctx: Ctx, bucket: string, key: string, sentence: string): void {
@@ -145,7 +146,7 @@ export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, bo
     return { a, w, ...(secret ? { secret } : {}), moved: moved || restyled };
   });
   if (out.moved) await deps.sender.stop(out.a.id); // a send in flight was going to the old address: it goes again
-  return { agent: view(out.a, out.w), ...(out.secret ? { secret: out.secret } : {}) };
+  return { agent: view(out.a, out.w, msOf(deps.ctx)), ...(out.secret ? { secret: out.secret } : {}) };
 }
 
 /** DELETE /agents/:id/webhook. Idempotent; audited only when there was an address. Works while suspended. */
@@ -164,7 +165,7 @@ export async function clearWebhook(deps: WebhookDeps, actor: Actor, id: string, 
     return a;
   });
   await deps.sender.stop(a.id); // notices stop at once: a send in flight is cut
-  return view(a, undefined);
+  return view(a, undefined, msOf(deps.ctx));
 }
 
 /** POST /agents/:id/webhook/secret: a new secret, shown once; the old one stops at once (question 6). */
@@ -186,7 +187,7 @@ export async function rotateWebhookSecret(deps: WebhookDeps, actor: Actor, id: s
     await audit(tx, ctx, actor, "agent.webhook.rotate", meta, undefined, `agent:${a.id}`);
     return { a, w };
   });
-  return { agent: view(out.a, out.w), secret };
+  return { agent: view(out.a, out.w, msOf(deps.ctx)), secret };
 }
 
 /**

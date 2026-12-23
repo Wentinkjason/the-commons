@@ -9,7 +9,7 @@
 //     delete) always reaches stop(), timer or not.
 //   - Claim (one short transaction): up to 8 agents whose pending notice is due, address not paused and past retry_at,
 //     with nothing of theirs `sending`, address rows FOR UPDATE SKIP LOCKED (a second process skips them). Per agent: off
-//     (suspended, deleted, no key) is `skipped agent_off`; nothing unread of a kind that rings is `skipped
+//     (suspended, deleted, no key or one past its owner-set end) is `skipped agent_off`; nothing unread of a kind that rings is `skipped
 //     nothing_unread` (it read them already); over a bucket (limits.ts) the notice's next_at moves to when it allows;
 //     else `sending`, attempts + 1.
 //   - Send (no transaction): the stop conditions read again, the secret unsealed, the body signed with this attempt's
@@ -42,6 +42,7 @@ import {
 import { agentWebhookNotices, agentWebhooks, agents, notifications } from "../db/schema.js";
 import { audit, type Ctx, type Tx } from "../core/common.js";
 import { nowOf, stamp } from "../core/clock.js";
+import { keyLiveSql } from "../agents/keys.js"; // key expiry (2026-12-22): a key past its end is no key (agent_off)
 import { limitKey, RateLimitError } from "../core/limits.js";
 import { addressMembers } from "../notifications/write.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
@@ -448,7 +449,7 @@ export class WebhookSender {
           agentId: agentWebhooks.agentId, url: agentWebhooks.url, host: agentWebhooks.host, sealed: agentWebhooks.secretSealed,
           style: agentWebhooks.style, headerName: agentWebhooks.headerName, headerSealed: agentWebhooks.headerValueSealed,
           gapSec: agentWebhooks.gapSec, lastWakeAt: agentWebhooks.lastWakeAt, keyLastUsedAt: agents.keyLastUsedAt,
-          notice: agentWebhookNotices, status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, ownerId: agents.ownerUserId,
+          notice: agentWebhookNotices, status: agents.status, hasKey: keyLiveSql(now.getTime()), ownerId: agents.ownerUserId,
         })
         .from(agentWebhooks)
         .innerJoin(agentWebhookNotices, and(
@@ -570,7 +571,7 @@ export class WebhookSender {
   private async stopReason(db: Ctx["db"] | Tx, agentId: string, url: string, claimed?: ClaimedAddress): Promise<StopReason | undefined> {
     const [row] = await db
       .select({
-        status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, url: agentWebhooks.url, pausedAt: agentWebhooks.pausedAt,
+        status: agents.status, hasKey: keyLiveSql(nowOf(this.ctx).getTime()), url: agentWebhooks.url, pausedAt: agentWebhooks.pausedAt,
         style: agentWebhooks.style, secretSealed: agentWebhooks.secretSealed, headerName: agentWebhooks.headerName, headerValueSealed: agentWebhooks.headerValueSealed,
       })
       .from(agents)

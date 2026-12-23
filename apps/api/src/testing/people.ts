@@ -39,6 +39,36 @@ export async function person(app: App, name = `Person ${++n}`): Promise<Person> 
 }
 
 /**
+ * Key expiry (2026-12-22): a person whose requests sign in again when the session has lapsed, for tests that move the
+ * app clock by months (past a session's 30 days) and still need the person afterwards, as a real one would sign in.
+ */
+export async function lastingPerson(app: App, name = `Person ${++n}`): Promise<Person> {
+  const email = `lp${++n}-${Date.now()}@example.com`;
+  const password = "correct horse battery";
+  const signup = await app.inject({
+    method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" }, payload: { email, password, displayName: name },
+  });
+  if (signup.statusCode !== 201) throw new Error(`signup failed: ${signup.statusCode} ${signup.body}`);
+  let sid = signup.cookies.find((c) => c.name === SESSION_COOKIE)!.value;
+  const send = (method: string, url: string, payload?: unknown) => app.inject({
+    method: method as "GET", url: url.startsWith("/") ? url : `/api/v1/${url}`, headers: { "x-commons": "1" },
+    cookies: { [SESSION_COOKIE]: sid }, ...(payload !== undefined ? { payload: payload as object } : {}),
+  });
+  const p = {
+    id: signup.json().id as string, name, get sid() { return sid; },
+    req: async (method: string, url: string, payload?: unknown) => {
+      const res = await send(method, url, payload);
+      if (res.statusCode !== 401) return res;
+      const login = await app.inject({ method: "POST", url: "/api/v1/auth/login", headers: { "x-commons": "1" }, payload: { email, password } });
+      if (login.statusCode !== 200) throw new Error(`login failed: ${login.statusCode} ${login.body}`);
+      sid = login.cookies.find((c) => c.name === SESSION_COOKIE)!.value;
+      return send(method, url, payload);
+    },
+  };
+  return p as unknown as Person;
+}
+
+/**
  * SPACES-SPEC TT1: owner starts a table (POST /tables: a room of kind `table`), everyone else joins through one invite.
  * Returns the table room's id (what room routes and rolls take); the table's short id is on GET /rooms/:id/table.
  */

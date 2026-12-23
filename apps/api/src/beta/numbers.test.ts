@@ -18,6 +18,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { agents, auditLog, messages, reports, rooms, siteInvites, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { withAuditGuardOff } from "../testing/audit-guard.js";
 import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { Presence } from "../live/presence.js";
@@ -138,7 +139,7 @@ beforeAll(async () => {
   }
 
   // The audit log is the "active" signal: replace what the sign-ups wrote with rows at known times.
-  await db.delete(auditLog);
+  await withAuditGuardOff(db, (tx) => tx.delete(auditLog)); // the 0057 guard is off for this fixture only
   const act = (actorType: "user" | "agent", actorId: string, when: string) =>
     db.insert(auditLog).values({ actorType, actorId, action: "message.post", at: at(when) });
   await act("user", admin.id, "2026-12-10T00:00:00Z"); // today
@@ -148,6 +149,11 @@ beforeAll(async () => {
   await act("user", early.id, "2026-12-03T23:59:59Z"); // just before the 7
   await act("user", ancient.id, "2026-12-04T00:00:00Z"); // first second of the 7, and nothing since
   await act("agent", made[0].agent.id, "2026-12-10T10:00:00Z"); // agents aren't people: never "active"
+  // 2026-12-22: make-admin and revoke-admin at the shell, on the just-before-the-7 person, today. The row's actor is the
+  // person the shell acted on (admin/site-admin.ts), not something they did: never "active".
+  for (const action of ["site_admin.grant.shell", "site_admin.revoke.shell"]) {
+    await db.insert(auditLog).values({ actorType: "user", actorId: early.id, action, target: `user:${early.id}`, at: at("2026-12-10T09:00:00Z") });
+  }
 
   // Online now: two people (one with two tabs), an agent's socket and another agent's open wait.
   presence.socketOpened(`user:${plain.id}`);

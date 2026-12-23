@@ -348,7 +348,7 @@ describe("A6 MCP: the tools", () => {
       };
       expect(evOf(fromMcp.id)).toEqual(evOf(fromRest.id));
       const audits = await db.select().from(auditLog).where(and(eq(auditLog.action, "message.post"), eq(auditLog.actorId, a.agent.id)));
-      const norm = (r: typeof audits[number]) => ({ ...r, id: "x", at: 0, target: r.target!.replace(/message:.*/, "message:x") });
+      const norm = (r: typeof audits[number]) => ({ ...r, id: "x", at: 0, ipSalt: "x", ipCommit: "x", target: r.target!.replace(/message:.*/, "message:x") });
       expect(audits.length).toBe(2);
       expect(norm(audits[0])).toEqual(norm(audits[1]));
     } finally {

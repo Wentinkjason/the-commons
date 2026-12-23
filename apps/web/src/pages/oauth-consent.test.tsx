@@ -98,4 +98,20 @@ describe("an agent's OAuth connections", () => {
     expect(t).toContain(OAUTH_SENTENCES.revoke);
     expect(renderToString(<ConnectionsList list={[]} busy={null} onRevoke={() => undefined} />)).toBe("");
   });
+
+  it("key expiry (2026-12-22): on an agent whose key has expired, the list says those apps have stopped", () => {
+    const list = [{ id: "g1", clientName: "ChatGPT", redirectHost: "chatgpt.com", createdAt: "2026-12-17T01:00:00.000Z" }];
+    expect(text(renderToString(<ConnectionsList list={list} busy={null} onRevoke={() => undefined} keyExpired />))).toContain(OAUTH_SENTENCES.stoppedWithKey);
+    expect(text(renderToString(<ConnectionsList list={list} busy={null} onRevoke={() => undefined} />))).not.toContain(OAUTH_SENTENCES.stoppedWithKey);
+  });
+});
+
+describe("key expiry on the consent page (2026-12-22)", () => {
+  it("an agent whose key has expired is not a choice; it is named with why and where to fix it; the opening says an end stops the app", () => {
+    const html = draw({ ...view, keyExpired: [{ id: "x1", name: "Old Ren" }] });
+    const t = text(html);
+    expect(t).toContain(`Old Ren : ${OAUTH_SENTENCES.keyExpired} YOUR AGENTS`);
+    expect(html).not.toMatch(/value="x1"/);
+    expect(t).toContain("or the key reaches the end you gave it");
+  });
 });

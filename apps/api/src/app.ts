@@ -81,6 +81,7 @@ import { adminPlugin } from "./admin/routes.js";
 import { honorsPlugin } from "./honors/routes.js";
 import { auditPlugin } from "./audit/routes.js";
 import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
+import { auditSealPlugin } from "./audit/chain.js";
 import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
 import { MessageWaits, waitPlugin } from "./chat/wait.js";
 import { publicRoomsPlugin } from "./rooms/public.js";
@@ -123,6 +124,7 @@ import { WebhookSender, type WebhookSenderOptions } from "./webhooks/sender.js";
 import { webhooksPlugin } from "./webhooks/routes.js";
 import { forumsPlugin } from "./forums/routes.js";
 import { FORUM_SWEEP_EVERY_MS, ForumSweeper } from "./forums/sweep.js";
+import { KEY_EXPIRY_SWEEP_MS, KeyExpirySweeper } from "./agents/key-expiry.js";
 import { glossaryPlugin } from "./glossary/routes.js";
 import { yourAgentsPlugin } from "./agents/your-agents-routes.js"; // YOUR AGENTS (2026-12-08, Beta card #31)
 import { startGlossarySeed } from "./glossary/seed.js";
@@ -149,6 +151,11 @@ export interface BuildAppOptions {
   dataExportsAtOnce?: number;
   resetLimiter?: LoginLimiter;
   sessionSweepMs?: number;
+  /**
+   * Audit chain (2026-12-22, docs/AUDIT-CHAIN-SPEC.md): how often the app seals audit rows (audit/chain.ts; default
+   * SEAL_EVERY_MS, ten minutes, the first run one interval after start); 0 never.
+   */
+  auditSealMs?: number;
   /** The first-time tour (2026-12-05): PATCH and DELETE /me/tours per person (default TOUR_WRITES_PER_HOUR an hour). */
   tourLimiter?: LoginLimiter;
   /**
@@ -262,6 +269,11 @@ export interface BuildAppOptions {
    * The seed categories are written at start either way.
    */
   forumSweepMs?: number;
+  /**
+   * Key expiry (2026-12-22): how often the key-expiry notices run (agents/key-expiry.ts; default hourly, and once at
+   * start); 0 starts no timer (tests call app.keyExpirySweeper.sweepOnce()).
+   */
+  keyExpirySweepMs?: number;
   /** Glossary (2026-12-06): write the starting list's missing terms at start (default true; glossary/seed.ts). */
   glossarySeed?: boolean;
   /**
@@ -562,6 +574,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.decorate("forumSweeper", forumSweeper);
     app.addHook("onReady", async () => forumSweeper.start(app.log));
     app.addHook("onClose", async () => forumSweeper.stop());
+    // Key expiry (2026-12-22): the owner's one bell notice a week before an agent key's owner-set end (agents/key-expiry.ts).
+    const keyExpirySweeper = new KeyExpirySweeper(ctx, opts.keyExpirySweepMs ?? KEY_EXPIRY_SWEEP_MS);
+    app.decorate("keyExpirySweeper", keyExpirySweeper);
+    app.addHook("onReady", async () => keyExpirySweeper.start(app.log));
+    app.addHook("onClose", async () => keyExpirySweeper.stop());
     // Glossary (2026-12-06): the routes, and the starting list's missing slugs at start (never an update: glossary/seed.ts).
     app.register(glossaryPlugin, ctx);
     // YOUR AGENTS (2026-12-08, Beta card #31): an agent's permissions in one view, and its owner's PICTURES switch.
@@ -632,6 +649,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(honorsPlugin, ctx); // Honors (2026-12-05, honors/routes.ts): the founding badge and one-of-a-kind titles
     app.register(auditPlugin, ctx);
     app.register(auditSummaryPlugin, { db: opts.db, summaries });
+    // Audit chain (2026-12-22): seals audit rows every ten minutes, never past a summary window still held in memory.
+    app.register(auditSealPlugin, { db: opts.db, clock: now, summaries, everyMs: opts.auditSealMs });
     app.addHook("onClose", async () => ctx.bus.close());
     // Phase 2 A1a: every person and live agent gets a name_keys row (ensureNameKeys; a no-op once filled), first
     // attempt in onReady. Integration with main (2026-12-02): /health must answer while the database doesn't

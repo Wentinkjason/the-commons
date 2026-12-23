@@ -12,6 +12,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { agents, auditLog, oauthClients, oauthGrants, sessions } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { withAuditGuardOff } from "../testing/audit-guard.js";
 import { person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { sessionKey } from "../accounts/sessions.js";
@@ -36,7 +37,7 @@ afterAll(async () => {
   await close?.();
 });
 beforeEach(async () => {
-  await db.delete(auditLog);
+  await withAuditGuardOff(db, (tx) => tx.delete(auditLog)); // the 0057 guard is off for this fixture only
 });
 
 const ACTOR = "00000000-0000-4000-8000-000000000001";
@@ -67,7 +68,9 @@ describe("audit_log.ip is erased IP_KEEP_DAYS after the action", () => {
     const r = await eraseOldAuditIps(db, now());
     expect(r).toEqual({ erased: 1, more: false });
     expect((await get(young.id)).ip).toBe("203.0.113.9");
-    expect(await get(old.id)).toEqual({ ...old, ip: null });
+    // Audit chain (migration 0057): the address's salt goes with it; its commitment stays, so the row's seal still holds.
+    expect(old.ipSalt).not.toBeNull();
+    expect(await get(old.id)).toEqual({ ...old, ip: null, ipSalt: null });
   });
 
   it("the boundary: exactly 90 days goes, 1 ms younger stays", async () => {
@@ -119,7 +122,7 @@ describe("audit_log.ip is erased IP_KEEP_DAYS after the action", () => {
     expect(await newIps()).toEqual(["127.0.0.1"]);
 
     // 120 days pass with no use: both the audit row's address and the key's last-used address are erased.
-    await db.update(auditLog).set({ at: new Date(T - 120 * DAY) }).where(eq(auditLog.actorId, agent.id));
+    await withAuditGuardOff(db, (tx) => tx.update(auditLog).set({ at: new Date(T - 120 * DAY) }).where(eq(auditLog.actorId, agent.id)));
     // (The key is made older too, so touchKey's "since the key was made" can't be what hides the old row.)
     await db.update(agents).set({ keyCreatedAt: new Date(T - 200 * DAY), keyLastUsedAt: new Date(T - 120 * DAY) }).where(eq(agents.id, agent.id));
     await eraseOldAuditIps(db, now());

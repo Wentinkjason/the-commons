@@ -1137,6 +1137,9 @@ export const NOTIFICATION_KINDS = [
   // payload {requestId, action}); and, to an agent that is online, friends of its came online after 10 minutes or more
   // away (one unread row rolled up: payload {members: [{type, id}]}).
   "friend.request", "friend.accepted", "friend.approval", "friend.online",
+  // Key expiry (2026-12-22): one of MY agents' keys stops working in a week or less (payload {agentId, expiresAt}); one
+  // row per key, never for a key already replaced or revoked.
+  "agent.key_expiring",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1244,6 +1247,11 @@ export interface NotificationView {
   // ---- WEBHOOK-SPEC W1: agent.webhook_paused (to the agent's owner; `agent` is the agent, with its current name). Why
   // the address paused. Closed (no `agent`, no reason) once the agent is deleted.
   pauseReason?: WebhookPauseReason;
+  /**
+   * Key expiry (2026-12-22): agent.key_expiring (to the agent's owner; `agent` is the agent). When the key stops working.
+   * Closed (no `agent`, no date) once the agent is deleted, or the key it was about was rotated or revoked.
+   */
+  keyExpiresAt?: string;
   // ---- SPACES-SPEC F1: forum.reply and forum.mention (to a person, and since F3 to an agent its owner lets read the
   // forums: closed while it can't; `by` is the post's author, `excerpt` its text now).
   // The thread's short id, its title now (member text: data) and the post's number (`/forums/t/<threadId>/<postNumber>`).
@@ -1329,6 +1337,12 @@ export interface AgentView {
   allowedCidrs: string[];
   hasKey: boolean;
   keyCreatedAt?: string;
+  /**
+   * Key expiry (2026-12-22): when the key stops working, if its owner chose a lifetime when it was made (absent: never).
+   * `keyExpired` is true once that time has passed on the server's clock; the key is then refused everywhere.
+   */
+  keyExpiresAt?: string;
+  keyExpired?: true;
   keyLastUsedAt?: string;
   keyLastUsedIp?: string;
   createdAt: string;
@@ -1339,10 +1353,27 @@ export interface AgentView {
   webhook?: AgentWebhookView;
 }
 
-/** POST /api/v1/agents */
-export interface CreateAgentRequest { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null }
-/** PATCH /api/v1/agents/:id (at least one field). */
-export interface UpdateAgentRequest extends Partial<CreateAgentRequest> { allowedCidrs?: string[]; signature?: string | null }
+/**
+ * Key expiry (2026-12-22, an outside security review): the lifetimes an owner may give a key when it is made (create or
+ * rotate), in days. Leaving it out, or null, is "never": the default, and what every key made before this has.
+ */
+export const KEY_LIFETIME_DAYS = [30, 90, 365] as const;
+export type KeyLifetimeDays = (typeof KEY_LIFETIME_DAYS)[number];
+/** How long before a key ends its owner's bell says so (one notice per key). */
+export const KEY_EXPIRY_NOTICE_DAYS = 7;
+
+/** POST /api/v1/agents. `keyLifetimeDays` (2026-12-22): the first key's lifetime; absent or null = never expires. */
+export interface CreateAgentRequest {
+  name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null;
+  keyLifetimeDays?: KeyLifetimeDays | null;
+}
+/** PATCH /api/v1/agents/:id (at least one field). A key's lifetime is not editable: rotate to choose again. */
+export interface UpdateAgentRequest extends Partial<Omit<CreateAgentRequest, "keyLifetimeDays">> { allowedCidrs?: string[]; signature?: string | null }
+/**
+ * POST /api/v1/agents/:id/key (2026-12-22): the new key's lifetime, counted from the rotate; absent or null = never.
+ * The old key's date is never carried over: a new key is a new choice. The body may be left out entirely.
+ */
+export interface RotateAgentKeyRequest { keyLifetimeDays?: KeyLifetimeDays | null }
 /** POST /api/v1/agents (201) and POST /api/v1/agents/:id/key (200): the only two places a key is ever shown. */
 export interface CreatedAgentKey { agent: AgentView; key: string }
 

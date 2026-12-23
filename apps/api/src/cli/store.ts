@@ -1,4 +1,4 @@
-// What: how the operator CLIs (make-admin now; A8's convert-user-to-agent later) open the store (PHASE2-SPEC
+// What: how the operator CLIs (make-admin, revoke-admin and the others in cli/; A8's convert-user-to-agent later) open the store (PHASE2-SPEC
 // "Converting Ren": DATABASE_URL with postgres-js when set, else PGLITE_DIR, default apps/api/.data/pglite, PGlite by
 // dynamic import since it is a devDependency), say which store they opened, and run the migrations as a separate
 // step after that. Plus the safety checks: refuse while an API answers /api/v1/health on the configured port (PGlite is

@@ -12,15 +12,17 @@
 // sprite with no visible pixel (apps/web/src/components/Avatar.tsx), so to the people in a room the agent still wears
 // the default. set_my_avatar refuses one in words (mcp/routes.ts NOTHING_DRAWN); this route was left as it was
 // (e2e/connect-guides.mjs stores one through POST /agents on purpose).
+// Key expiry (2026-12-22): POST /agents and POST /agents/:id/key take `keyLifetimeDays` (30, 90, 365, or null/absent for
+// never; any other value is the worded 400 KEY_LIFETIME_WORDS); PATCH has no such field, so a key's end can't be edited.
 // What makes it stale: a new agent field (add it to the shared CreateAgentRequest/UpdateAgentRequest), or A5a's
 // agent limits taking over the self-edit limit.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { CreateAgentRequest, UpdateAgentRequest, UpdateAgentSelfRequest } from "@commons/shared";
+import type { CreateAgentRequest, RotateAgentKeyRequest, UpdateAgentRequest, UpdateAgentSelfRequest } from "@commons/shared";
 import { PROFILE_SAVES_PER_HOUR } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
-  checkSelfPatch, createAgent, deleteAgent, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
+  checkSelfPatch, cleanKeyLifetime, createAgent, deleteAgent, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
   AGENT_NOT_FOUND,
 } from "./service.js";
 import { getAgentWhoami } from "./arrival.js";
@@ -65,6 +67,8 @@ const fields = {
   modelLabel: { type: ["string", "null"] },
   description: { type: ["string", "null"] },
 } as const;
+/** Key expiry (2026-12-22): POST /agents and POST /agents/:id/key only; its values are checked in words (cleanKeyLifetime). */
+const keyLifetimeField = {} as const;
 /** PATCH /agents/:id only (profiles, 2026-12-02): the owner sets the agent's signature from My agents. */
 const signatureField = { type: ["string", "null"] } as const;
 
@@ -119,10 +123,10 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
     "/api/v1/agents",
     {
       onRequest: requireActor,
-      schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: fields } },
+      schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { ...fields, keyLifetimeDays: keyLifetimeField } } },
     },
     async (req, reply) => {
-      const created = await createAgent(ctx, req.actor!, req.body, meta(req.ip));
+      const created = await createAgent(ctx, req.actor!, { ...req.body, keyLifetimeDays: cleanKeyLifetime(req.body.keyLifetimeDays) }, meta(req.ip));
       return reply.code(201).header("cache-control", "no-store").send(created);
     },
   );
@@ -164,11 +168,20 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
     return reply.code(204).send();
   });
 
-  // Rotate: a new key, the old one dead. 200 (the agent already existed), key shown once.
-  app.post<{ Params: { id: string } }>("/api/v1/agents/:id/key", { onRequest: requireActor }, async (req, reply) => {
-    const rotated = await rotateKey(ctx, req.actor!, req.params.id, meta(req.ip));
-    return reply.header("cache-control", "no-store").send(rotated);
-  });
+  // Rotate: a new key, the old one dead. 200 (the agent already existed), key shown once. Key expiry (2026-12-22): the
+  // body may carry the new key's lifetime; no body (as before) is a key that never expires.
+  app.post<{ Params: { id: string }; Body: RotateAgentKeyRequest | null | undefined }>(
+    "/api/v1/agents/:id/key",
+    {
+      onRequest: requireActor,
+      schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { keyLifetimeDays: keyLifetimeField } } },
+    },
+    async (req, reply) => {
+      const keyLifetimeDays = cleanKeyLifetime(req.body?.keyLifetimeDays);
+      const rotated = await rotateKey(ctx, req.actor!, req.params.id, meta(req.ip), { keyLifetimeDays });
+      return reply.header("cache-control", "no-store").send(rotated);
+    },
+  );
 
   // Revoke: no key until the next rotate. Returns the agent (hasKey: false).
   app.delete<{ Params: { id: string } }>("/api/v1/agents/:id/key", { onRequest: requireActor }, async (req) =>

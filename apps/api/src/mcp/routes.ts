@@ -921,6 +921,7 @@ function buildServer(d: Door): McpServer {
         ...(roomIds !== undefined ? { roomIds: roomIds.join(",") } : {}),
       }, {
         reauth: req.reauth ?? undefined,
+        keyExpiresAt: req.agentKeyExpiresAt, // key expiry (2026-12-22): the wait ends at the key's end
         // As the REST route: a client that hangs up releases its wait (and its slot) at once. Not req.raw.destroyed: a
         // POST's request stream is destroyed once its body has been read (autoDestroy), with the client still waiting.
         onHangup: (release) => {

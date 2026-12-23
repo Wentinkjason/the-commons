@@ -18,6 +18,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { withAuditGuardOff } from "../testing/audit-guard.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -90,7 +91,7 @@ describe("A5b: AuditSummaries (the class)", () => {
     expect(rows).toHaveLength(3);
     expect(await s.flush(db, { all: true })).toBe(1); // close: the open window too
     expect(s.size()).toBe(0);
-    await db.delete(auditLog).where(eq(auditLog.actorId, agentId));
+    await withAuditGuardOff(db, (tx) => tx.delete(auditLog).where(eq(auditLog.actorId, agentId)));
   });
 
   it("a failed write keeps the counts for the next flush; past the key cap new keys are dropped, not grown", async () => {
@@ -113,7 +114,7 @@ describe("A5b: AuditSummaries (the class)", () => {
     expect(await s.flush(db)).toBe(3);
     const rows = await summaryRows(agentId);
     expect(rows.map((r) => [r.ip, r.count]).sort()).toEqual([["a", 2], ["b", 2], ["c", 1]]);
-    await db.delete(auditLog).where(eq(auditLog.actorId, agentId));
+    await withAuditGuardOff(db, (tx) => tx.delete(auditLog).where(eq(auditLog.actorId, agentId)));
   });
 
   it("repair: a flush that fails after its first 500-row chunk writes nothing, so the retry never doubles a count", async () => {
@@ -144,7 +145,7 @@ describe("A5b: AuditSummaries (the class)", () => {
     const rows = await db.select().from(auditLog).where(inArray(auditLog.actorId, ids));
     expect(rows).toHaveLength(600);
     expect(rows.every((r) => r.count === 1)).toBe(true);
-    await db.delete(auditLog).where(inArray(auditLog.actorId, ids));
+    await withAuditGuardOff(db, (tx) => tx.delete(auditLog).where(inArray(auditLog.actorId, ids)));
   });
 
   it("repair: one agent holds at most SUMMARY_KEYS_PER_AGENT keys a window; the rest fold into its roomless row", () => {

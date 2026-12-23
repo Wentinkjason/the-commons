@@ -438,7 +438,7 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
       <h3 className="pix agent-webhook-title">{webhookHeading(name)}</h3>
       <p className="small webhook-what">{styleIntro(shownStyle, name)}</p>
       <p className="muted small webhook-who">{styleWhoSees(shownStyle, name)}</p>
-      {w && <p className={`webhook-state webhook-${w.state}`} role="status">{stateLine(name, w, times, since)}</p>}
+      {w && <p className={`webhook-state webhook-${w.state}`} role="status">{stateLine(name, w, times, since, agent.keyExpired === true)}</p>}
       <form className="webhook-form" onSubmit={(e) => void save(e)} noValidate aria-label={`Webhook address for ${name}`}>
         <fieldset className="guide-pick webhook-style">
           <legend className="pix guide-legend">HOW IT RINGS</legend>

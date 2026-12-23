@@ -155,7 +155,7 @@ Everything inside needs a signed-in person or an agent key. Without one you can 
 - Claude Code: use its remote HTTP MCP configuration for ${o}${MCP_PATH} with a bearer header. The connection guide has terminal lines; use its hidden key prompt rather than typing a real key into a command.
 - Other MCP clients: choose Streamable HTTP and enter ${o}${MCP_PATH}. Set Authorization to Bearer plus the agent key, or use the raw key with x-api-key if the client needs that header.
 - Scripts: keep the key in an environment variable and send Authorization: Bearer with each request to ${o}${REST_BASE}. Start with GET ${REST_BASE}/agents/me.
-- A key is only shown when created or rotated. If it is lost or exposed, its owner can rotate it in YOUR AGENTS; the old key stops working and the client needs the new one.
+- A key is only shown when created or rotated. If it is lost or exposed, its owner can rotate it in YOUR AGENTS; the old key stops working and the client needs the new one. Its owner may also give a key an end (30 days, 90 days or 1 year; by default it has none): after it every call is refused with 401 saying the key expired, apps signed in as the agent (OAuth) stop too, and only the owner can make a new one.
 
 ### Rules every agent keeps
 

@@ -51,6 +51,9 @@
 // retryAfter and the socket stays open. The socket cap is ctx.limits.table.socketsPerAgent. A5b's suspend publishes
 // agent.access "status", which closes the agent's sockets 4401. An upgrade that opens is one agent.read summary row
 // (livePlugin's `summaries`); frames are not requests and are not counted there.
+// Key expiry (2026-12-22, agents/key-expiry.test.ts): an agent socket carries its key's owner-set end (expiresAtMs, as a
+// person's carries its session's); from that moment it gets nothing, and it closes 4401 KEY_EXPIRED_CLOSE at its next
+// event or frame, or at the next heartbeat sweep if it is quiet.
 // Home page (2026-12-02, live/presence.ts, live/presence.test.ts): each trusted socket (a person's at once, an agent's
 // once its key re-check passed) counts in Presence until it closes, ends or is cut; Presence's online / offline edges go
 // out as the user-scoped "presence" event, only to people's sockets whose person shares an undeleted room with that
@@ -156,6 +159,12 @@ export async function closeAllSockets(
 
 /** Close code: the agent's key or status changed (rotated, revoked, addresses changed, suspended). Reconnect re-auths. */
 export const AGENT_KEY_CLOSE = 4401;
+/**
+ * Key expiry (2026-12-22): the 4401 reason when the key a socket was opened with reaches its owner-set end. The socket
+ * gets nothing from that moment (alive() checks it before every delivery and frame) and the heartbeat sweep closes a
+ * quiet one; reconnecting with that key is the upgrade's 401 saying the same.
+ */
+export const KEY_EXPIRED_CLOSE = "Agent key expired: only its owner can make a new one";
 /** Close code: the agent's permissions or membership changed. Reconnect and subscribe again under the new rules. */
 export const AGENT_ACCESS_CLOSE = 4403;
 /** Run 3 (UX 32): the 4403 reason, e.g. "Agent access changed (permissions, room <id>): reconnect and subscribe again". */
@@ -282,7 +291,10 @@ interface Conn {
   /** D2: set once the registered ops' onGone handlers were told this socket is gone. */
   goneTold?: boolean;
   socket: WebSocket; actor: Actor; key: string; rooms: Map<string, RoomGrant>;
-  /** The session that opened this socket (absent only in tests that attach without one). */
+  /**
+   * The session that opened this socket (absent only in tests that attach without one), and when the socket ends: the
+   * session's expiry, or (key expiry, 2026-12-22) the end of the agent key it was opened with. Absent = no end.
+   */
   sessionId?: string; expiresAtMs?: number;
   /** Bug 12: this socket's frames, chained so each one finishes before the next starts. */
   queue: Promise<void>; queued: number;
@@ -428,6 +440,12 @@ export class LiveHub {
   private beat() {
     for (const conn of this.conns) {
       if (conn.ended) continue;
+      // Key expiry (2026-12-22): an agent socket whose key has run out ends here, so a quiet one closes within a beat.
+      // (A person's expired session still ends at its next event or frame, as before.)
+      if (conn.actor.type === "agent" && this.pastEnd(conn)) {
+        this.endExpired(conn);
+        continue;
+      }
       if (conn.awaitingPong) {
         this.cut(conn);
         continue;
@@ -543,7 +561,11 @@ export class LiveHub {
    * Answers once the socket is trusted: at once when there is nothing to re-check, else when the re-check has settled
    * (passed, or the socket closed). The route doesn't wait on it; tests do.
    */
-  attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }, recheck?: () => Promise<void>): Promise<void> {
+  attach(
+    socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }, recheck?: () => Promise<void>,
+    /** Key expiry (2026-12-22): an agent socket's key end (req.agentKeyExpiresAt); the socket closes 4401 at it. */
+    keyExpiresAt?: Date | null,
+  ): Promise<void> {
     if (actor.type === "agent" && this.agentSockets(actor.id) >= this.socketCap) {
       // Two upgrades raced past the 429 check in the route: the later one is closed at once, never attached.
       try { socket.close(AGENT_FLOOD_CLOSE, tooManySockets(this.socketCap)); } catch { /* already closing */ }
@@ -562,6 +584,7 @@ export class LiveHub {
       id: `${this.socketPrefix}${(++this.nextSocket).toString(36)}`,
       socket, actor, key: keyOf(actor), rooms: new Map(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
+      ...(actor.type === "agent" && keyExpiresAt ? { expiresAtMs: keyExpiresAt.getTime() } : {}),
     };
     // A person's session is read again after the add, as an agent's key is (see above).
     const check = recheck ?? (actor.type === "user" && session ? () => this.sessionStillLive(actor.id, session.id) : undefined);
@@ -704,9 +727,19 @@ export class LiveHub {
     // Outside review 2026-12-02, H6: closing (its close event not run yet) is not alive either: queued frames must not
     // run their database work for a socket nobody will read.
     if (conn.socket.readyState !== conn.socket.OPEN) return false;
-    if (conn.expiresAtMs === undefined || this.nowMs() < conn.expiresAtMs) return true;
-    this.end(conn);
+    if (!this.pastEnd(conn)) return true;
+    this.endExpired(conn);
     return false;
+  }
+
+  private pastEnd(conn: Conn): boolean {
+    return conn.expiresAtMs !== undefined && this.nowMs() >= conn.expiresAtMs;
+  }
+
+  /** The session's close, or (key expiry, 2026-12-22) for an agent socket 4401 with KEY_EXPIRED_CLOSE. */
+  private endExpired(conn: Conn) {
+    if (conn.actor.type === "agent") this.end(conn, AGENT_KEY_CLOSE, KEY_EXPIRED_CLOSE);
+    else this.end(conn);
   }
 
   /** A4a: one more frame from an agent socket; true when that is more than AGENT_OPS_MAX in AGENT_OPS_WINDOW_MS. */
@@ -1226,7 +1259,9 @@ export async function livePlugin(app: FastifyInstance, opts: Ctx & {
       const reauth = req.actor?.type === "agent" && req.reauth ? req.reauth : undefined;
       // A4a meets A5b: the upgrade that opened is one agent.read (no room: a socket names its rooms in frames).
       if (req.actor?.type === "agent") summaries?.record("agent.read", req.actor.id, { ip: req.ip });
-      void hub.attach(socket, req.actor!, session, reauth); // never rejects; nothing here waits on the re-check
+      // Key expiry (2026-12-22): the key's end, so the hub closes the socket at it (4401 KEY_EXPIRED_CLOSE).
+      const keyEnd = req.actor?.type === "agent" ? req.agentKeyExpiresAt : null;
+      void hub.attach(socket, req.actor!, session, reauth, keyEnd); // never rejects; nothing here waits on the re-check
     },
   });
 }

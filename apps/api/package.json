@@ -13,12 +13,14 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "make-admin": "tsx src/cli/make-admin.ts",
+    "revoke-admin": "tsx src/cli/revoke-admin.ts",
     "reset-code": "tsx src/cli/reset-code.ts",
     "founding": "tsx src/cli/honors.ts founding",
     "title": "tsx src/cli/honors.ts title",
     "files:check": "tsx src/cli/files-check.ts",
     "invite": "tsx src/cli/invite.ts",
-    "tours-backfill": "tsx src/cli/tours-backfill.ts"
+    "tours-backfill": "tsx src/cli/tours-backfill.ts",
+    "audit:verify": "tsx src/cli/audit-verify.ts"
   },
   "dependencies": {
     "@commons/shared": "*",

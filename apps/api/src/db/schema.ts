@@ -52,7 +52,8 @@ export const users = pgTable("users", {
   displayName: text("display_name").notNull(),
   avatar: text("avatar"),
   bio: text("bio"),
-  // Phase 2 (A5b): site admins may suspend agents. Only the `make-admin <email>` CLI sets it.
+  // Phase 2 (A5b): site admins may suspend agents. Only the `make-admin <email>` CLI sets it; `revoke-admin <email>` and
+  // account deletion clear it (admin/site-admin.ts: the two CLIs' audit rows).
   isSiteAdmin: boolean("is_site_admin").notNull().default(false),
   // Operations (2026-12-05, migration `<n>_site_operator`, ops/operators.ts): a site admin's read-only grant of the
   // OPERATIONS page (GET /admin/operations and nothing else); null = not an operator, else when it was granted.
@@ -128,6 +129,12 @@ export const agents = pgTable("agents", {
   keyCreatedAt: timestamp("key_created_at", { withTimezone: true }),
   keyLastUsedAt: timestamp("key_last_used_at", { withTimezone: true }), // written at most once a minute (A1b)
   keyLastUsedIp: text("key_last_used_ip"),
+  // Key expiry (2026-12-22, migration 0058_key_expiry): when the key stops working, if its owner chose a lifetime when
+  // it was made (create or rotate); null = never, every key made before too. Read on every door (agents/auth.ts).
+  keyExpiresAt: timestamp("key_expires_at", { withTimezone: true }),
+  // When the owner's bell was told this key ends within a week (agents/key-expiry.ts): one notice per key. Cleared with
+  // the other key columns on rotate, revoke and delete, so a new key gets its own.
+  keyExpiryNoticeAt: timestamp("key_expiry_notice_at", { withTimezone: true }),
   allowedCidrs: text("allowed_cidrs").array().notNull().default(sql`'{}'::text[]`), // empty = any address
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -441,7 +448,15 @@ export const auditLog = pgTable("audit_log", {
   // agent.rate_limited the HTTP status. NULL on every ordinary row.
   count: integer("count"),
   status: integer("status"),
+  // Audit chain (2026-12-22, migration 0057, docs/AUDIT-CHAIN-SPEC.md): filled by the insert trigger, never by the app.
+  // ip_salt is 16 bytes of gen_random_uuid() (122 random bits; hex) while `ip` is kept, NULL once it is erased (the guard trigger clears it with the
+  // address); ip_commit = hex SHA-256(salt bytes || address), kept for good, so a seal covers the address without
+  // holding it. Both NULL on a row that never had an address.
+  ipSalt: text("ip_salt"),
+  ipCommit: text("ip_commit"),
 }, (t) => [
+  // Audit chain: the seals cover rows in (at, id) order; the sealer and verify read ranges of it.
+  index("audit_log_at_id").on(t.at, t.id),
   index("audit_log_room_time").on(t.roomId, t.at),
   index("audit_log_actor_time").on(t.actorType, t.actorId, t.at),
   // A5b: GET /agents/:id/audit reads rows targeting `agent:<id>` as well as rows by it.
@@ -450,6 +465,23 @@ export const auditLog = pgTable("audit_log", {
   // (audit/erase-ips.ts) finds what is due without reading the rest; once the backlog is gone it holds ~90 days of rows.
   index("audit_log_ip_at").on(t.at).where(sql`${t.ip} is not null`),
 ]);
+
+// Audit chain (2026-12-22, migration 0057, docs/AUDIT-CHAIN-SPEC.md): one row per seal of up to SEAL_BATCH audit rows,
+// written by audit/chain.ts and never changed (a trigger refuses UPDATE, DELETE and TRUNCATE). A seal covers the rows
+// after the previous seal's (last_at, last_id) up to and including its own, in (at, id) order. `digests` is each
+// row's 16-byte digest in that order, as hex; `hash` = SHA-256 over seq, prev_hash, row_count, last_at (microseconds),
+// last_id, sealed_at (microseconds) and the digests. Seal 1's prev_hash is 64 zeros. seq is set by the sealer
+// (previous + 1), so two sealers at once can't both add the same next seal.
+export const auditSeals = pgTable("audit_seals", {
+  seq: bigint("seq", { mode: "number" }).primaryKey(),
+  sealedAt: timestamp("sealed_at", { withTimezone: true }).notNull(),
+  lastAt: timestamp("last_at", { withTimezone: true }).notNull(),
+  lastId: uuid("last_id").notNull(),
+  rowCount: integer("row_count").notNull(),
+  digests: text("digests").notNull(),
+  prevHash: text("prev_hash").notNull(),
+  hash: text("hash").notNull(),
+});
 
 // Phase 2 A4b repair (migration 0006): secrets the server keeps across restarts and processes, by name. Today one row,
 // "wait_cursor": the key that seals GET /messages/wait's cursor (chat/cursor.ts), so an agent can't subtract two

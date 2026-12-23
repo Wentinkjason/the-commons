@@ -14,6 +14,9 @@
 // DENY never makes an agent.
 // How to tell it works: pages/oauth-consent.test.tsx (what it draws), pages/consent-new-agent.test.tsx (the words and
 // the flow), apps/api/src/oauth/oauth.test.ts (the rules), e2e/oauth-consent.mjs (the browser, real API).
+// Key expiry (2026-12-22): an agent whose key has passed its owner-set end is not offered; it is named under the list
+// with OAUTH_SENTENCES.keyExpired (the API refuses it at APPROVE too). The opening line says an app also stops when the
+// agent's key reaches its end.
 // What makes it stale: the consent view's shape (packages/shared/src/oauth.ts), POST /agents' answer.
 import { AGENT_NAME_MAX, OAUTH_SENTENCES, type OAuthAuthorizeParams, type OAuthConsentView } from "@commons/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -69,7 +72,7 @@ export function Consent({ view, picked, busy, error, onPick, onDecide, newName =
       <div className="dialog pix">★ {OAUTH_SENTENCES.consentTitle.toUpperCase()}</div>
       <p>
         <bdi>{view.client.name}</bdi> wants to use The Commons as one of your agents. When you approve, it can do what that
-        agent can do here, until you REVOKE it (on YOUR AGENTS) or change the agent's key.
+        agent can do here, until you REVOKE it (on YOUR AGENTS), change the agent's key, or the key reaches the end you gave it.
       </p>
       {host}
       <p className="muted small">{OAUTH_SENTENCES.nameIsClaim}</p>
@@ -83,6 +86,9 @@ export function Consent({ view, picked, busy, error, onPick, onDecide, newName =
             <input type="radio" name="agent" value={a.id} checked={picked === a.id} onChange={() => onPick(a.id)} disabled={busy} />
             {" "}{a.name}
           </label>
+        ))}
+        {view.keyExpired?.map((a) => (
+          <p key={a.id} className="muted small oauth-expired"><bdi>{a.name}</bdi>: {OAUTH_SENTENCES.keyExpired} <Link to="/agents">YOUR AGENTS</Link></p>
         ))}
         {note && <p className="muted small oauth-note">{note}</p>}
         <label className="row oauth-new-choice">

@@ -11,6 +11,10 @@
 //    (client and agent), its exact redirect URI and its S256 challenge. A used code presented again revokes its grant.
 //  - Access tokens live ACCESS_TTL_MS; refresh tokens REFRESH_TTL_MS and rotate on use. A refresh token presented after
 //    it was rotated revokes the whole grant (reuse detection).
+//  - Key expiry (2026-12-22, the lead's decision): from the agent's key end on (agents/keys.ts keyEnded), its refresh
+//    tokens and codes are refused here with keyEndedGrantText, its access tokens at /mcp (agents/auth.ts), and the consent
+//    page doesn't offer it (KEY_EXPIRED_NO_PICK at approve). Read at use on the app clock; the grant row stays until the
+//    owner rotates (which ends it below) or revokes it. agents/key-expiry-oauth.test.ts.
 //  - A grant dies (revoked_at, its tokens and codes deleted) when its owner revokes it, or when the agent's key is
 //    rotated or revoked, a key in a URL revokes it, or the agent is deleted (revokeAgentGrants, called in each of those
 //    transactions). A suspended agent's token is 403 like its key, and a deleted one 401, read on every request.
@@ -24,7 +28,7 @@ import { agents, auditLog, oauthClients, oauthCodes, oauthGrants, oauthTokens, u
 import { audit, canonId, isUuid, type RequestMeta, type Tx } from "../core/common.js";
 import { msOf, stampAt, type Clocked } from "../core/clock.js";
 import { HttpError } from "../errors.js";
-import type { AgentRow } from "../agents/keys.js";
+import { keyEnded, type AgentRow } from "../agents/keys.js";
 
 export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_MS = 60 * 60 * 1000;
@@ -275,14 +279,25 @@ export function redirectWith(params: OAuthAuthorizeParams, issuer: string, add: 
 
 export const NOT_YOUR_AGENT = "Pick one of your own agents";
 export const NOTHING_TO_RETURN = "This request has nothing wrong to send back; approve or deny it";
+/** Key expiry (2026-12-22): an agent whose key has passed its owner-set end can't be picked (403 at approve). */
+export const KEY_EXPIRED_NO_PICK = "That agent's key has expired, so no app can sign in as it. Make it a new key on YOUR AGENTS (ROTATE KEY), then come back";
+/** Key expiry (2026-12-22): the token endpoint's invalid_grant for a refresh token or code of an agent whose key ended. */
+export const keyEndedGrantText = (at: Date) =>
+  `This agent's key expired at ${at.toISOString()}, and its app sign-ins stopped with it. Only its owner can make a new key ` +
+  `(YOUR AGENTS, ROTATE KEY); then sign in again`;
 
-/** Agents a person may hand to a client: their own, active, not a house agent (a house agent has no credential at all). */
-async function pickableAgents(db: Db, userId: string): Promise<AgentRow[]> {
-  return db
+/**
+ * Agents a person may hand to a client: their own, active, not a house agent (a house agent has no credential at all),
+ * with a key. Key expiry (2026-12-22): split into those whose key works now (`live`) and those whose key has passed its
+ * owner-set end (`ended`: not offered; the page says why).
+ */
+async function pickableAgents(db: Db, userId: string, nowMs: number): Promise<{ live: AgentRow[]; ended: AgentRow[] }> {
+  const rows = await db
     .select()
     .from(agents)
     .where(and(eq(agents.ownerUserId, userId), eq(agents.status, "active"), isNull(agents.pilotRoomId), isNotNull(agents.keyHash)))
     .orderBy(agents.createdAt);
+  return { live: rows.filter((a) => !keyEnded(a, nowMs)), ended: rows.filter((a) => keyEnded(a, nowMs)) };
 }
 
 /** Cold review 4: the person has live agents, but every one is keyless (its owner revoked the key: the site treats it as off). */
@@ -313,11 +328,12 @@ export async function consentView(db: Db, actor: Actor, raw: Record<string, unkn
   }
   const { client, params } = checked;
   await openedBy(db, clock, client.id, actor.id);
-  const mine = await pickableAgents(db, actor.id);
+  const { live: mine, ended } = await pickableAgents(db, actor.id, msOf(clock));
   return {
     client: { name: client.name, redirectHost: new URL(params.redirect_uri).host },
     agents: mine.map((a) => ({ id: a.id, name: a.name })),
-    ...(mine.length === 0 && await onlyKeyless(db, actor.id) ? { keylessOnly: true as const } : {}),
+    ...(mine.length === 0 && ended.length === 0 && await onlyKeyless(db, actor.id) ? { keylessOnly: true as const } : {}),
+    ...(ended.length ? { keyExpired: ended.map((a) => ({ id: a.id, name: a.name })) } : {}),
   };
 }
 
@@ -361,6 +377,8 @@ export async function decide(
     if (!agent || agent.ownerUserId !== actor.id || agent.status !== "active" || agent.pilotRoomId || !agent.keyHash) {
       throw new HttpError(403, NOT_YOUR_AGENT); // cold review 4: a keyless agent is off
     }
+    // Key expiry (2026-12-22): its sign-ins would stop at once; say why instead.
+    if (keyEnded(agent, at)) throw new HttpError(403, KEY_EXPIRED_NO_PICK);
     const [grant] = await tx
       .insert(oauthGrants)
       .values({ clientId: client.id, agentId, userId: actor.id, resource: ctx.resource, createdAt: stampAt(at) })
@@ -485,8 +503,10 @@ export async function exchangeCode(db: Db, clock: Clocked, body: Record<string, 
     const grant = row.grant;
     if (grant.revokedAt) return null;
     if (claimed.expiresAt.getTime() <= at) return null;
-    const [agent] = await tx.select({ status: agents.status }).from(agents).where(eq(agents.id, grant.agentId)).limit(1);
+    const [agent] = await tx.select({ status: agents.status, keyHash: agents.keyHash, keyExpiresAt: agents.keyExpiresAt })
+      .from(agents).where(eq(agents.id, grant.agentId)).limit(1);
     if (!agent || agent.status === "deleted") return null;
+    if (keyEnded(agent, at)) return { ended: agent.keyExpiresAt! }; // key expiry (2026-12-22): sign-ins stop with the key
     // Round 3, item 4: this client finished a sign-in; it is kept 180 days past its last grant's end from now on.
     // LOCK ORDER (round 4, item 2): the code row (claimed above), THEN the client row, as endGrants takes them.
     await tx.update(oauthClients).set({ exchangedAt: stampAt(at) }).where(eq(oauthClients.id, grant.clientId));
@@ -494,6 +514,7 @@ export async function exchangeCode(db: Db, clock: Clocked, body: Record<string, 
   });
   // The replay's revoke is committed above; its answer is the same invalid_grant as every other failure.
   if (!out || "replay" in out) throw BAD_CODE();
+  if ("ended" in out) throw new OAuthError(400, "invalid_grant", keyEndedGrantText(out.ended!));
   return out.tokens;
 }
 
@@ -528,11 +549,14 @@ export async function refreshTokens(db: Db, clock: Clocked, body: Record<string,
       return { reuse: true as const };
     }
     if (row.token.expiresAt.getTime() <= at) return null;
-    const [agent] = await tx.select({ status: agents.status }).from(agents).where(eq(agents.id, row.grant.agentId)).limit(1);
+    const [agent] = await tx.select({ status: agents.status, keyHash: agents.keyHash, keyExpiresAt: agents.keyExpiresAt })
+      .from(agents).where(eq(agents.id, row.grant.agentId)).limit(1);
     if (!agent || agent.status === "deleted") return null;
+    if (keyEnded(agent, at)) return { ended: agent.keyExpiresAt! }; // key expiry (2026-12-22): sign-ins stop with the key
     return { tokens: await issueTokens(tx, clock, row.grant, meta) };
   });
   if (!out || "reuse" in out) throw BAD_REFRESH();
+  if ("ended" in out) throw new OAuthError(400, "invalid_grant", keyEndedGrantText(out.ended!));
   return out.tokens;
 }
 

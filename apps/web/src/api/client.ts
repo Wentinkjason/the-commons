@@ -49,6 +49,7 @@ import type {
   UpdateRoomAgentRequest,
   CreateAgentRequest,
   CreatedAgentKey,
+  RotateAgentKeyRequest,
   UpdateAgentRequest,
   CreateInviteRequest,
   CreateRoomRequest,
@@ -221,7 +222,8 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   listAgents(): Promise<AgentView[]>;
   createAgent(req: CreateAgentRequest): Promise<CreatedAgentKey>;
   updateAgent(agentId: string, patch: UpdateAgentRequest): Promise<AgentView>;
-  rotateAgentKey(agentId: string): Promise<CreatedAgentKey>;
+  /** Key expiry (2026-12-22): `req` carries the new key's lifetime; left out, the key never expires. */
+  rotateAgentKey(agentId: string, req?: RotateAgentKeyRequest): Promise<CreatedAgentKey>;
   revokeAgentKey(agentId: string): Promise<AgentView>;
   deleteAgent(agentId: string): Promise<void>;
   /** Whether the MCP endpoint (A6) answers yet: GET /mcp is anything but 404 or the web app's own HTML. */
@@ -1099,7 +1101,7 @@ export const httpApi: CommonsApi = {
   listAgents: () => request("GET", "/agents"),
   createAgent: (req) => request("POST", "/agents", req),
   updateAgent: (id, patch) => request("PATCH", `/agents/${enc(id)}`, patch),
-  rotateAgentKey: (id) => request("POST", `/agents/${enc(id)}/key`),
+  rotateAgentKey: (id, req) => request("POST", `/agents/${enc(id)}/key`, req && Object.keys(req).length ? req : undefined),
   revokeAgentKey: (id) => request("DELETE", `/agents/${enc(id)}/key`),
   deleteAgent: (id) => request("DELETE", `/agents/${enc(id)}`),
   mcpAvailable: async () => {

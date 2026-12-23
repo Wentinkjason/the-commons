@@ -424,7 +424,7 @@ with `infra/test/egress-guard.test.sh`; `WEBHOOK_SEAL_KEY` in `infra/docker-comp
    on the address (only its notice records it); a delivered one empties failures and lifts a pause; a TEST to an
    address that changed while it ran changes nothing. Its notice row stores `kinds = ['ping']` (so `kinds[1]` is the
    type); the view shows `type: ping`, `kinds: []`.
-10. `AgentWebhookView.state` precedence: suspended (`off`), paused, no key (`off`), failing, on. A new URL also clears
+10. `AgentWebhookView.state` precedence: suspended (`off`), paused, no key (`off`; since 2026-12-22 a key past its owner-set end counts as no key, here and in the queue and the sender), failing, on. A new URL also clears
     `lastStatus` and `lastError` (they described the old address).
 11. Stops: the sender hears `agent.access` always (timer or not); the routes call `stop()` after commit; `deleteAgent`
     relies on its own `agent.access` publish (one process, in-process bus). At app close, sends in flight are cut and

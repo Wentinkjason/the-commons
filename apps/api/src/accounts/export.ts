@@ -54,6 +54,7 @@ import { HttpError } from "../errors.js";
 import { audit, requireActor, type Ctx } from "../core/common.js";
 import { nowOf } from "../core/clock.js";
 import { isDm } from "../rooms/agents.js";
+import { SHELL_ACTIONS, SHELL_WHO } from "../admin/site-admin.js";
 import type { LoginLimiter } from "./rate-limit.js";
 import { sharedPasswordWork, verifyPassword, type PasswordWork } from "./password.js";
 
@@ -521,13 +522,18 @@ const SECTIONS: Section[] = [
   },
   {
     name: "audit",
-    note: "Your own entries in the site's record of actions, with the address each came from, and your agents' entries, without one.",
+    note: "Your own entries in the site's record of actions, with the address each came from, your agents' entries, without one, and the server's shell making you a site admin or taking it away, without one.",
     pages: (db, m) => paged(PAGE,
       (after, n) => db.select().from(auditLog).where(and(by(m, auditLog.actorType, auditLog.actorId), after ? gt(auditLog.id, after.id) : undefined)).orderBy(asc(auditLog.id)).limit(n),
-      (rows) => rows.map((r) => ({
-        action: r.action, who: byWho(r.actorType, r.actorId), room: r.roomId, target: auditTarget(r.target), at: iso(r.at), times: r.count, status: r.status,
-        ...(r.actorType === "user" ? { address: r.ip } : {}),
-      }))),
+      // 2026-12-22: a row the server's shell wrote about the person (make-admin, revoke-admin) names them as its actor,
+      // since the shell has no user (admin/site-admin.ts); it says the shell did it, and has no address of theirs.
+      (rows) => rows.map((r) => {
+        const shell = SHELL_ACTIONS.includes(r.action);
+        return {
+          action: r.action, who: shell ? SHELL_WHO : byWho(r.actorType, r.actorId), room: r.roomId, target: auditTarget(r.target), at: iso(r.at), times: r.count, status: r.status,
+          ...(r.actorType === "user" && !shell ? { address: r.ip } : {}),
+        };
+      })),
   },
 ];
 

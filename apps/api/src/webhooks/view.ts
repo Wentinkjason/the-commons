@@ -13,14 +13,19 @@ import type {
 import type { Db } from "../db/index.js";
 import { agentWebhooks, type agentWebhookNotices } from "../db/schema.js";
 import type { Tx } from "../core/common.js";
-import type { AgentRow } from "../agents/keys.js";
+import { keyExpired, type AgentRow } from "../agents/keys.js";
 
 export type WebhookRow = typeof agentWebhooks.$inferSelect;
 export type NoticeRow = typeof agentWebhookNotices.$inferSelect;
 
-export function toWebhookView(w: WebhookRow, a: Pick<AgentRow, "status" | "keyHash">): AgentWebhookView {
+/**
+ * Key expiry (2026-12-22): a key past its owner-set end is no key here too (`off`, no_key: NEW KEY is the fix), read on
+ * the app clock `nowMs`, as the queue and the sender read it (agents/keys.ts keyLiveSql).
+ */
+export function toWebhookView(w: WebhookRow, a: Pick<AgentRow, "status" | "keyHash" | "keyExpiresAt">, nowMs: number): AgentWebhookView {
   // The order a person can act on: a suspension is the site's; a pause needs TEST; no key needs NEW KEY; then failing.
-  const state = a.status === "suspended" ? "off" : w.pausedAt ? "paused" : a.keyHash == null ? "off" : w.failCount > 0 ? "failing" : "on";
+  const noKey = a.keyHash == null || keyExpired(a, nowMs);
+  const state = a.status === "suspended" ? "off" : w.pausedAt ? "paused" : noKey ? "off" : w.failCount > 0 ? "failing" : "on";
   return {
     url: w.url,
     host: w.host,

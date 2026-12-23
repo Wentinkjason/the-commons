@@ -6,6 +6,7 @@
 #   docker compose ... exec -T postgres pg_restore ...   -> reads stdin (into $STUB_RESTORE_COPY for a restore, when set;
 #                                                           --list stops after $STUB_LIST_HEAD bytes, when set); --list
 #                                                           prints one TABLE DATA line
+#   docker compose ... exec -T postgres psql ... audit_seals -> $STUB_AUDIT_SEAL (the newest seal, "<n>:<hex>")
 #   docker compose ... exec -T api sh -c ...              -> $STUB_FILES_ENABLED (the running API's FILES_ENABLED)
 #   docker info -f '{{.DockerRootDir}}'                   -> $STUB_DOCKER_ROOT
 #   docker run ... commons-prod-api ...                   -> $STUB_API_IDS (default "<my uid> <my gid>")
@@ -88,6 +89,8 @@ if [ "${1:-}" = compose ]; then
               line "$w3"; edit "$w3" "${found% *} $allow" ;;
             *"FROM pg_database WHERE datname = '"*) n="${q#*datname = \'}"; n="${n%\'*}"; if known "$n"; then echo 1; fi ;;
             *"count(*) FROM users"*) echo "3 2 10" ;;
+            # The newest audit seal (backup.sh, docs/AUDIT-CHAIN-SPEC.md section 6): STUB_AUDIT_SEAL, "<n>:<16 hex>".
+            *"FROM audit_seals"*) [ -z "${STUB_AUDIT_SEAL:-}" ] || printf '%s\n' "$STUB_AUDIT_SEAL" ;;
           esac
           : "$w1$w2$w4"
           if [ -n "${STUB_PSQL_SIGNAL:-}" ] && printf '%s' "$q" | grep -Eq -- "$STUB_PSQL_SIGNAL"; then kill -TERM "$PPID"; fi ;;

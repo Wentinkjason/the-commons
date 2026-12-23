@@ -46,6 +46,8 @@
 // card keeps its own state (PERMISSIONS open, a confirm, the edit form, its ties to the key slot) and the e2e checks and
 // the tour find their parts per card, so the card splits and the page keeps its shape. The DOM order is the old order,
 // so below 1100 px (a phone) it is one column exactly as before.
+// Key expiry (2026-12-22): NEW AGENT and ROTATE KEY's question each carry KEY EXPIRES (Never, 30 days, 90 days, 1 year;
+// Never preselected), and the KEY line says when the key ends, or EXPIRED with its date (agents-state.ts keyEndLine).
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { tourStore } from "../tour/tour-store";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
@@ -60,10 +62,10 @@ import { AvatarEditor } from "../components/AvatarEditor";
 import { relativeTime } from "../components/notification-state";
 import { formatWhen } from "../components/when"; // outside review 2026-12-02, M24
 import {
-  AGENT_LIVE_CAP, DESCRIPTION_MAX, NO_KEY,
+  AGENT_LIVE_CAP, DESCRIPTION_MAX, KEY_LIFETIME_CHOICES, KEY_LIFETIME_HINT, NO_KEY,
   actionErrorText, addressNote, beginKey, capsLine, createBody, dangerText, editPatch, endKey, endSecret, fieldErrors, forgetKey,
-  forgetSecret, keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
-  type AgentAction, type AgentFields, type Danger, type KeySlot, type ShownKey,
+  forgetSecret, keyBlocked, keyEndLine, lastUsedLine, lifetimeBody, parseCidrText, publicOrigin, safeErrorText, shownKey,
+  type AgentAction, type AgentFields, type Danger, type KeyLifetimeChoice, type KeySlot, type ShownKey,
 } from "./agents-state";
 import { GuidePicker, copyRefused, copyText } from "./ConnectGuides";
 import { OpenRouterPilot } from "./OpenRouterPilot";
@@ -246,6 +248,7 @@ function CreateAgent({ gate, onCreated, onFailed, disabled }: {
   const [open, setOpen] = useState(false);
   const [fields, setFields] = useState<AgentFields>(BLANK);
   const [avatar, setAvatar] = useState<SpriteAvatar | null>(null);
+  const [lifetime, setLifetime] = useState<KeyLifetimeChoice>("never"); // key expiry (2026-12-22)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [tried, setTried] = useState(false);
@@ -269,10 +272,11 @@ function CreateAgent({ gate, onCreated, onFailed, disabled }: {
     setBusy(true);
     setError(undefined);
     try {
-      const res = await api.createAgent(createBody(fields, avatar));
+      const res = await api.createAgent(createBody(fields, avatar, lifetime));
       gate.end(shownKey(res, "created"));
       setFields(BLANK);
       setAvatar(null);
+      setLifetime("never");
       setTried(false);
       setOpen(false);
       onCreated(res.agent);
@@ -288,6 +292,7 @@ function CreateAgent({ gate, onCreated, onFailed, disabled }: {
     <form className="agent-card agent-form" onSubmit={submit} aria-label="New agent">
       <h2 className="pix card-title">▶ NEW AGENT</h2>
       <AgentFieldsForm fields={fields} setFields={setFields} avatar={avatar} setAvatar={setAvatar} errors={shownErrors} idPrefix="new" />
+      <KeyLifetimePicker value={lifetime} onChange={setLifetime} />
       {error && <div className="form-error" role="alert">{error}</div>}
       <div className="row">
         <button className="btn pix" type="submit" disabled={busy || !!gate.blocked}>{busy ? "…" : "CREATE"}</button>
@@ -356,17 +361,36 @@ function EditAgent({ agent, onSaved, onCancel }: { agent: AgentView; onSaved: (a
   );
 }
 
+/**
+ * Key expiry (2026-12-22): KEY EXPIRES, the new key's lifetime (Never preselected: the API's default). Shown on NEW AGENT
+ * and in ROTATE KEY's question; an existing key's date can't be changed, only replaced by a rotate.
+ */
+function KeyLifetimePicker({ value, onChange }: { value: KeyLifetimeChoice; onChange: (v: KeyLifetimeChoice) => void }) {
+  const id = useId();
+  return (
+    <div className="field agent-key-lifetime">
+      <label className="pix" htmlFor={id}>KEY EXPIRES</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value as KeyLifetimeChoice)}>
+        {KEY_LIFETIME_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      </select>
+      <span className="muted small">{KEY_LIFETIME_HINT}</span>
+    </div>
+  );
+}
+
 function Confirm({ kind, agent, busy, blocked, onGo, onCancel }: {
-  kind: Danger; agent: AgentView; busy: boolean; blocked: string | null; onGo: () => void; onCancel: () => void;
+  kind: Danger; agent: AgentView; busy: boolean; blocked: string | null; onGo: (lifetime: KeyLifetimeChoice) => void; onCancel: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { cancel.current?.focus(); }, []);
+  const [lifetime, setLifetime] = useState<KeyLifetimeChoice>("never");
   const t = dangerText(kind, agent.name, { hasKey: agent.hasKey, cidrs: agent.allowedCidrs });
   return (
     <div className="confirm" role="alertdialog" aria-label={t.go} onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}>
       <p>{t.ask}</p>
+      {kind === "rotate" && <KeyLifetimePicker value={lifetime} onChange={setLifetime} />}
       <div className="row">
-        <button type="button" className="btn btn-danger pix" onClick={onGo} disabled={busy || !!blocked}>{busy ? "…" : t.go}</button>
+        <button type="button" className="btn btn-danger pix" onClick={() => onGo(lifetime)} disabled={busy || !!blocked}>{busy ? "…" : t.go}</button>
         <button type="button" className="btn btn-ghost pix" ref={cancel} onClick={onCancel}>CANCEL</button>
         {!busy && blocked && <span className="muted small">{blocked}</span>}
       </div>
@@ -406,7 +430,7 @@ function AgentCard({
   const changed = useCallback(() => setRev((r) => r + 1), []);
   const permsId = useId();
 
-  async function run(kind: Danger) {
+  async function run(kind: Danger, lifetime: KeyLifetimeChoice = "never") {
     if (busy) return;
     // A rotate is checked here, when the request would start: a confirm opened before a key box was must not replace it.
     if (kind === "rotate" && !gate.begin()) { setError(gate.blocked ?? "Close the key box first."); return; }
@@ -414,7 +438,7 @@ function AgentCard({
     setError(undefined);
     try {
       if (kind === "rotate") {
-        const res = await api.rotateAgentKey(agent.id);
+        const res = await api.rotateAgentKey(agent.id, lifetimeBody(lifetime)); // key expiry: the new key's lifetime
         gate.end(shownKey(res, agent.hasKey ? "rotated" : "new"));
         onChanged(res.agent);
       } else if (kind === "revoke") {
@@ -447,6 +471,7 @@ function AgentCard({
             <span className="who">{agent.name}</span>
             <AgentBadge who={{ ownerName, modelLabel: agent.modelLabel }} showOwner={false} />
             {suspended && <span className="tag pix suspended-tag">SUSPENDED</span>}
+            {agent.hasKey && agent.keyExpired && <span className="tag pix suspended-tag">KEY EXPIRED</span>}
           </div>
           {agent.modelLabel && <div className="muted small">{agent.modelLabel}</div>}
         </div>
@@ -455,7 +480,13 @@ function AgentCard({
       {agent.signature && <p className="agent-desc profile-sig"><span className="sr-only">Signature: </span>{agent.signature}</p>}
       {agent.pilot ? <p className="muted small">OpenRouter house agent. No Commons key or external webhook.</p> : <dl className="agent-facts">
         <dt className="pix">KEY</dt>
-        <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${formatWhen(dateFmt, agent.keyCreatedAt)}` : ""}</dd>
+        <dd>
+          {lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${formatWhen(dateFmt, agent.keyCreatedAt)}` : ""}
+          {/* Key expiry (2026-12-22): when it ends, or EXPIRED with the date. */}
+          {agent.hasKey && <span className={agent.keyExpired ? "agent-addr-warn" : undefined} role={agent.keyExpired ? "status" : undefined}>
+            {`${agent.keyExpired ? "" : " · "}${keyEndLine(agent, (iso) => formatWhen(dateFmt, iso))}`}
+          </span>}
+        </dd>
         <dt className="pix">FROM</dt>
         <dd>
           {agent.allowedCidrs.length ? agent.allowedCidrs.join(", ") : "anywhere"}
@@ -512,7 +543,7 @@ function AgentCard({
       {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
       <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
       {/* MCP OAuth (2026-12-17): apps signed in as this agent, each with REVOKE (nothing drawn when there are none). */}
-      <AgentOAuth agentId={agent.id} rev={rev} />
+      <AgentOAuth agentId={agent.id} rev={rev} keyExpired={agent.hasKey && agent.keyExpired === true} />
       </div>}
       <div className="agent-foot">
       {error && <div className="form-error" role="alert">{error}</div>}
@@ -520,7 +551,7 @@ function AgentCard({
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
       ) : asking ? (
         <Confirm kind={asking} agent={agent} busy={busy} blocked={asking === "rotate" ? gate.blocked : null}
-          onGo={() => void run(asking)} onCancel={() => { setAsking(null); setError(undefined); }} />
+          onGo={(lifetime) => void run(asking, lifetime)} onCancel={() => { setAsking(null); setError(undefined); }} />
       ) : (
         <div className="row agent-actions">
           {!agent.pilot && <>

@@ -4,15 +4,57 @@
 // key_hash is SHA-256 of the whole key. 256 random bits need no slow hash (argon2 guards guessable passwords; nobody
 // guesses 2^256), and the hash comparison is timingSafeEqual.
 // How to tell it works: agents/agents.test.ts ("DB holds only the hash", "rotate: old key dead") and A1b's auth tests.
-// What makes it stale: a second key per agent, grace rotation or expiry (all Phase 3), or a change to the key shape
+// Key expiry (2026-12-22, an outside security review): an owner may give a key a lifetime when it is made
+// (KEY_LIFETIME_DAYS: 30, 90 or 365 days; none = never, the default and every older key). `keyExpired` and
+// `keyLiveSql` are the one reading of "this key still works" for code and for SQL; agents/auth.ts refuses an expired
+// key on every door, and the webhook queue and sender treat it as no key. agents/key-expiry.test.ts.
+// What makes it stale: a second key per agent or grace rotation (Phase 3), or a change to the key shape
 // (then AGENT_KEY_PATTERN in packages/shared changes with it).
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
-import { AGENT_KEY_PATTERN } from "@commons/shared";
+import { eq, inArray, sql, type SQL } from "drizzle-orm";
+import { AGENT_KEY_PATTERN, KEY_LIFETIME_DAYS, type KeyLifetimeDays } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents } from "../db/schema.js";
 
 export type AgentRow = typeof agents.$inferSelect;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A key's end for a lifetime chosen at `fromMs` (the app clock's), or null for never (absent or null). */
+export function keyExpiryFrom(fromMs: number, days: KeyLifetimeDays | null | undefined): Date | null {
+  if (days === undefined || days === null) return null;
+  if (!(KEY_LIFETIME_DAYS as readonly number[]).includes(days)) throw new Error(`not a key lifetime: ${days}`);
+  return new Date(fromMs + days * DAY_MS);
+}
+
+/**
+ * A key's end as a row value: the ISO text cast in SQL. Not stampAt (core/clock.ts): that keeps row stamps in order by
+ * counting runs, and a time weeks ahead would start a run there and let the next real stamp sort before the last one.
+ */
+export const endSql = (at: Date): SQL => sql`${at.toISOString()}::timestamptz`;
+
+/** True once a key with an end has reached it (at `nowMs`, the app clock's). A key with no end never expires. */
+export const keyExpired = (row: Pick<AgentRow, "keyExpiresAt">, nowMs: number): boolean =>
+  row.keyExpiresAt != null && row.keyExpiresAt.getTime() <= nowMs;
+
+/**
+ * Every key column as "no key": what revoke, delete and a key in a URL write. Since key expiry (2026-12-22) the end and
+ * its notice too, so a later key never inherits them.
+ */
+export const NO_KEY_COLUMNS = {
+  keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null, keyExpiresAt: null, keyExpiryNoticeAt: null,
+} as const;
+
+/**
+ * A key exists and has reached its end. What MCP OAuth reads (2026-12-22): an agent's app sign-ins stop with its key, and an
+ * agent with no key or no end is untouched (a revoke already ended its grants).
+ */
+export const keyEnded = (row: Pick<AgentRow, "keyHash" | "keyExpiresAt">, nowMs: number): boolean =>
+  row.keyHash != null && keyExpired(row, nowMs);
+
+/** SQL twin of "has a key that works at `nowMs`": a key hash, and no end or an end still ahead. */
+export const keyLiveSql = (nowMs: number): SQL<boolean> =>
+  sql<boolean>`(${agents.keyHash} is not null and (${agents.keyExpiresAt} is null or ${agents.keyExpiresAt} > ${new Date(nowMs).toISOString()}::timestamptz))`;
 
 /** "cmn_" + 12 hex: the part of a key stored in clear (unique index), to find the row without scanning hashes. */
 export const KEY_PREFIX_LENGTH = 16;

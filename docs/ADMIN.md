@@ -67,6 +67,36 @@ site admin (an operator included), and no list may carry a code after the one an
 it on YOUR AGENTS (`/agents`); a site admin never holds it. To stop a bad agent, a site admin uses SUSPEND on
 `/admin/agents`.
 
+## Who is a site admin (the box's shell only)
+
+No page or route makes or unmakes a site admin. Two commands at the server's shell do, with the API stopped (on
+Postgres they also run beside it; docs/DEPLOY.md step 10):
+
+- `npm run make-admin -w apps/api -- <email>` sets the flag.
+- `npm run revoke-admin -w apps/api -- <email>` takes it away. It refuses the last site admin ("... is the last site
+  admin. Without one, nobody can open the admin pages until make-admin is run here again. Nothing was changed. To take
+  it away anyway, add --last."); `--last` does it anyway.
+
+**What a revoke does to someone signed in.** Nothing is ended: they stay signed in as an ordinary member. Every admin
+route reads the flag from the database on each request (and a write reads it again once its body is in), so their very
+next admin request is the same 404 any member gets. An admin page they already have open keeps its links until it
+reloads; every click on it is refused. What they did as an admin stays done: invites and reset codes they made still work
+until they end or are revoked, operators they granted stay operators, honors stay given, agents they suspended stay
+suspended. Revoke those on their own pages if needed. Their own agents, agent keys and MCP OAuth connections never
+carried admin power (an agent is never a site admin), so nothing there changes.
+
+**The record.** Each change writes one audit row: `site_admin.grant.shell` or `site_admin.revoke.shell`, target
+`user:<id>`, no room, no address. The shell has no user and the audit log needs an actor, so the row's actor is the
+person the shell acted on; the `.shell` in the action is what says they didn't do it themselves. Nothing on the site
+shows audit rows to a site admin; read them at the shell:
+
+```sql
+select at, action, target from audit_log where action like 'site_admin.%' order by at desc;
+```
+
+The person sees both rows in DOWNLOAD MY DATA, with `"who": "the server's shell"`, and these rows don't count them as
+"active" on OPERATIONS. Changes made before 2026-12-22 left no row.
+
 ## The pages behind it
 
 | Page | What | Who |
@@ -84,9 +114,9 @@ Each of them has a "◀ ADMIN" link back here (OPERATIONS shows it to site admin
 starts with ADMIN.
 
 **How to tell it works.** `npm test -w packages/shared` (admin-home.test.ts), `npm test -w apps/api` (admin/admin-home.test.ts,
-accounts/reset-code.test.ts, admin/admin-gate-m5.test.ts), `npm test -w apps/web` (admin/admin-home.test.tsx,
+accounts/reset-code.test.ts, admin/admin-gate-m5.test.ts, cli/make-admin.test.ts, cli/revoke-admin.test.ts), `npm test -w apps/web` (admin/admin-home.test.tsx,
 admin/admin-home-state.test.ts, api/account.test.ts, api/files.test.ts, home/routes.test.tsx), and the browser check
 `node apps/web/e2e/admin-home.mjs` (screenshots `docs/mockups/admin-home-390.png`, `admin-home-1440.png`).
 
 **What makes it stale.** A new kind of code issued anywhere but here, or without its revoke; a second admin level
-(moderators); the founding-badge branch landing (wire the honors row).
+(moderators); a page or route that grants or revokes site admin (then its rows name that admin as actor); the founding-badge branch landing (wire the honors row).

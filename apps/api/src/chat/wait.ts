@@ -94,6 +94,9 @@
 //     wait after one wakes once on a standing turn. lastWaitAt: when the agent last held a wait (with key_last_used_at,
 //     presence's `active`).
 //   chat/turns-wait.test.ts.
+// Key expiry (2026-12-22, agents/key-expiry.test.ts): a wait carries its key's owner-set end (WaitIo.keyExpiresAt). One
+// still open at that moment ends as a key change does, on the wait's own timer, and its key re-read answers the expired
+// key's 401; past the end no rows go out without that re-read passing.
 // How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
 // chat/scope.test.ts
 // (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
@@ -508,6 +511,11 @@ export interface WaitIo {
   reauth?: () => Promise<void>;
   /** Called once with the release function, which the route calls when the client hangs up. */
   onHangup?: (release: () => void) => void;
+  /**
+   * Key expiry (2026-12-22): when the key this wait came with stops working (req.agentKeyExpiresAt). A wait still open
+   * then ends as a key change does (the key re-read answers the expired key's 401), and no rows go out after it.
+   */
+  keyExpiresAt?: Date | null;
 }
 
 async function parseCursor(db: Db, keys: CursorKeys, actor: Actor, raw: string, rooms: readonly string[] | undefined): Promise<number> {
@@ -698,8 +706,12 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   // takes them only when it is the answer.
   const probe = (mark = true): Promise<AgentWait> => withUnread(ctx, waits, actor, { messages: [], rooms: [], cursor: given }, mark);
   const empty = async (): Promise<AgentWait> => withWelcomes(ctx, actor, watched, await probe());
-  const reply = async (rows: MessageRow[]) =>
-    withWelcomes(ctx, actor, watched, await withUnread(ctx, waits, actor, await answer(ctx, actor, rows, given, seal)));
+  // Key expiry (2026-12-22): past the key's end, rows go out only if the key re-read passes (it won't: it is the 401).
+  const keyEndMs = io.keyExpiresAt ? io.keyExpiresAt.getTime() : undefined;
+  const reply = async (rows: MessageRow[]) => {
+    if (keyEndMs !== undefined && nowOf(ctx).getTime() >= keyEndMs && io.reauth) await io.reauth();
+    return withWelcomes(ctx, actor, watched, await withUnread(ctx, waits, actor, await answer(ctx, actor, rows, given, seal)));
+  };
 
   if (seconds === 0) {
     // A check, not a wait (A4b repair): no registry, so it holds none of the agent's slots and releases none of its
@@ -723,6 +735,10 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   if (waits.takeTurned(actor.id) || waits.hasUnseenTurn(actor.id, await yourTurns(ctx, actor.id))) w.turned = true;
   io.onHangup?.(() => w.finish({ kind: "release" }));
   const cancel = waits.setTimer(() => w.finish({ kind: "release" }), seconds * 1000);
+  // Key expiry (2026-12-22): a key that ends before the timeout ends the wait then, as a key change does ("access",
+  // "key": the key re-read answers the expired key's 401). On the wait's timer, so tests fire it by hand.
+  const untilEnd = keyEndMs === undefined ? Infinity : Math.max(0, keyEndMs - nowOf(ctx).getTime());
+  const cancelEnd = untilEnd < seconds * 1000 ? waits.setTimer(() => w.finish({ kind: "access", reason: "key" }), untilEnd) : () => undefined;
 
   const settle = async (end: End, rows: MessageRow[]): Promise<AgentWait> => {
     switch (end.kind) {
@@ -783,6 +799,7 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
     }
   } finally {
     cancel();
+    cancelEnd();
     waits.remove(w);
   }
 }
@@ -814,6 +831,7 @@ export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: 
     async (req, reply) =>
       waitForMessages(ctx, waits, req.actor!, req.query, {
         reauth: req.actor?.type === "agent" && req.reauth ? req.reauth : undefined,
+        keyExpiresAt: req.agentKeyExpiresAt, // key expiry (2026-12-22)
         // A client that hangs up releases its wait (and its slot) at once, not when the timeout comes. One that hung up
         // before the wait registered (during the auth hook's or myRooms' reads) has already fired `close`: release now.
         onHangup: (release) => {

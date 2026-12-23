@@ -11,10 +11,15 @@
 // plain-HTTP origin that isn't loopback, a PowerShell set beside bash/zsh, a 5xx or 429 from /mcp is not "built",
 // and a failed create or rotate with no answer says it may have gone through.
 // Agent review (2026-12-04): a sprite with no visible pixel is sent as none (drawnSprite).
+// Key expiry (2026-12-22): the lifetime picker's choices (KEY_LIFETIME_CHOICES, lifetimeBody) for NEW AGENT and ROTATE
+// KEY, and the KEY line's end (keyEndLine: never, the date, or EXPIRED). A key's end can't be changed; rotating chooses
+// again, and the rotate's question says the old end isn't kept.
 // WEBHOOK-SPEC W2 (2026-12-04): the key slot also holds a webhook's secret (ShownSecret, endSecret, forgetSecret), so the
 // page shows one once-only box at a time; the WEBHOOK section's own words are in webhook-state.ts.
 import {
-  agentNameProblem, AGENT_KEY_ANYWHERE, type AgentView, type CreatedAgentKey, type SpriteAvatar, type UpdateAgentRequest,
+  agentNameProblem, AGENT_KEY_ANYWHERE, KEY_LIFETIME_DAYS, type AgentView, type CreatedAgentKey, type KeyLifetimeDays, type NotificationView,
+  type SpriteAvatar,
+  type UpdateAgentRequest,
 } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
 import { hasVisiblePixel } from "../components/sprite-pixels";
@@ -56,14 +61,60 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
  */
 export const drawnSprite = (avatar: SpriteAvatar | null): SpriteAvatar | null => (avatar && hasVisiblePixel(avatar.rows) ? avatar : null);
 
+// ---------------------------------------------------------------- key expiry (2026-12-22)
+
+/** The lifetime picker's value: "never" (the default) or one of the API's KEY_LIFETIME_DAYS. */
+export type KeyLifetimeChoice = "never" | `${KeyLifetimeDays}`;
+/** The picker's options, in order. 365 days reads "1 year". */
+export const KEY_LIFETIME_CHOICES: readonly { value: KeyLifetimeChoice; label: string }[] = [
+  { value: "never", label: "Never" },
+  ...KEY_LIFETIME_DAYS.map((d) => ({ value: `${d}` as KeyLifetimeChoice, label: d === 365 ? "1 year" : `${d} days` })),
+];
+
+/** Under the picker: what an end does, in one place (the lead's decision 2026-12-22: sign-ins stop with the key). */
+export const KEY_LIFETIME_HINT =
+  "After that the key stops working everywhere, and apps signed in as the agent (OAuth) stop too; you make a new key. A week before, your bell says so.";
+
+/** The request field for a choice: nothing for never (the API's default), else keyLifetimeDays. */
+export function lifetimeBody(choice: KeyLifetimeChoice): { keyLifetimeDays?: KeyLifetimeDays } {
+  return choice === "never" ? {} : { keyLifetimeDays: Number(choice) as KeyLifetimeDays };
+}
+
+/**
+ * The KEY line's second half: when the key ends. "never expires", "expires {date}", or once past it "EXPIRED {date}"
+ * (the key no longer works anywhere, nor do apps signed in as the agent; ROTATE KEY makes a new one). Nothing when there is
+ * no key. `date` formats an ISO time.
+ */
+export function keyEndLine(a: Pick<AgentView, "hasKey" | "keyExpiresAt" | "keyExpired">, date: (iso: string) => string): string {
+  if (!a.hasKey) return "";
+  if (!a.keyExpiresAt) return "never expires";
+  if (a.keyExpired) return `EXPIRED ${date(a.keyExpiresAt)}: it no longer works, nor do apps signed in as this agent. ROTATE KEY makes a new one.`;
+  return `expires ${date(a.keyExpiresAt)}`;
+}
+
+/**
+ * The bell's line for `agent.key_expiring`: "{agent}'s key expires {date}, and apps signed in as it stop then too. Before
+ * then: ROTATE KEY on YOUR AGENTS"; it opens YOUR AGENTS. A closed row (the key was already replaced or revoked, or the agent is gone) says so and names nothing.
+ */
+export function keyExpiringLine(
+  n: Pick<NotificationView, "closed" | "agent" | "keyExpiresAt">, date: (iso: string) => string,
+): { who: string; did: string; where: string } {
+  if (n.closed || !n.agent || !n.keyExpiresAt) return { who: "An agent's key", did: "was going to expire;", where: "it has been replaced since" };
+  return {
+    who: `${n.agent.name}'s key`, did: `expires ${date(n.keyExpiresAt)}, and apps signed in as it stop then too. Before then:`,
+    where: "ROTATE KEY on YOUR AGENTS",
+  };
+}
+
 /** POST /agents body: empty optional text is left out (the API stores "none" either way). */
-export function createBody(f: AgentFields, avatar: SpriteAvatar | null) {
+export function createBody(f: AgentFields, avatar: SpriteAvatar | null, lifetime: KeyLifetimeChoice = "never") {
   const drawn = drawnSprite(avatar);
   return {
     name: f.name.trim(),
     ...(drawn ? { avatar: drawn } : {}),
     ...(orNull(f.modelLabel) ? { modelLabel: f.modelLabel.trim() } : {}),
     ...(orNull(f.description) ? { description: f.description.trim() } : {}),
+    ...lifetimeBody(lifetime),
   };
 }
 
@@ -423,7 +474,7 @@ export function dangerText(kind: Danger, name: string, o: { hasKey?: boolean; ci
         return { ask: `Make a key for ${name}? It is shown once, right here: copy it before you close the box.${pinned}`, go: "NEW KEY" };
       }
       return {
-        ask: `Make a new key for ${name}? The old key stops working at once: anything still using it gets 401 until you give it the new one. The new key is shown once.${pinned}`,
+        ask: `Make a new key for ${name}? The old key stops working at once: anything still using it gets 401 until you give it the new one. The new key is shown once, and expires when you choose below (the old key's date isn't kept).${pinned}`,
         go: "ROTATE KEY",
       };
     case "revoke":

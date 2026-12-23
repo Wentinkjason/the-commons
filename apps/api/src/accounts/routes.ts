@@ -200,6 +200,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   app.decorateRequest("user", null);
   app.decorateRequest("sessionId", null);
   app.decorateRequest("sessionExpiresAt", null);
+  app.decorateRequest("agentKeyExpiresAt", null); // key expiry (2026-12-22): set by agents/auth.ts authenticateAgent
 
   // The one auth hook (PHASE2-SPEC A1b; it replaced S1's separate CSRF and session hooks). Who is calling and which
   // routes they may reach is decided here and nowhere else.

@@ -2,6 +2,7 @@
 // end of addressMembers (the rows it created; since the turn-notice repair of 2026-12-04 a new turn is a new row
 // written through it too, renewTurnNotice deleting the previous one, so there is no second call site).
 // For each row to an agent, of one of WEBHOOK_KINDS, not from the agent itself, while the agent is active, holds a key
+// that works (not past its owner-set end, since 2026-12-22)
 // and has an address that isn't paused: the agent's pending notice gains the event.
 //   - none pending: a new `queued` notice (count 1, kinds [kind], a new event id), due now;
 //   - `queued` (not tried yet): count + 1, the kind added if new (bursts share one notice, rule 2);
@@ -25,6 +26,7 @@ import type { Tx } from "../core/common.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import type { NotificationRow } from "../notifications/service.js";
 import { newEventId } from "./sign.js";
+import { keyLiveSql } from "../agents/keys.js"; // key expiry (2026-12-22): an expired key is no key here
 
 /** Kinds in arrival order, each once. */
 export const mergeKinds = (had: readonly string[], add: readonly string[]): string[] => {
@@ -53,7 +55,7 @@ export async function queueWebhookNotices(tx: Tx, clock: Clocked, from: Actor, r
   // Rule 4 and the lock: only a live agent with a live address, its address row held to commit (a pause or a clear
   // committing meanwhile is seen here, re-read under the lock). The agents row is joined, not locked.
   const live = await tx
-    .select({ agentId: agentWebhooks.agentId, status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, pausedAt: agentWebhooks.pausedAt })
+    .select({ agentId: agentWebhooks.agentId, status: agents.status, hasKey: keyLiveSql(nowOf(clock).getTime()), pausedAt: agentWebhooks.pausedAt })
     .from(agentWebhooks)
     .innerJoin(agents, eq(agents.id, agentWebhooks.agentId))
     .where(inArray(agentWebhooks.agentId, ids))

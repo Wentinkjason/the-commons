@@ -30,7 +30,7 @@
 // PHASE3-SPEC M1 (2026-12-05): room invite codes (mock-invites.ts): 7 days and 25 uses by default, the list and REVOKE
 // with the API's rules; #hand-project is seeded with a code of each status.
 import { createMockCorner } from "./mock-corner";
-import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
+import { KEY_LIFETIME_DAYS, MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { ROOM_DESCRIPTION_MAX, ROOM_WELCOME_MAX } from "@commons/shared"; // start here (2026-12-04): updateRoomAbout's caps
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
 import type {
@@ -471,6 +471,20 @@ const myAgents: MockAgent[] = [
 const agentCreates: string[] = myAgents.map((a) => a.view.createdAt);
 /** Names held after a delete (nameKey), like name_keys.free_at. */
 const heldNames = new Set<string>();
+
+/** Key expiry (2026-12-22): a key's end for a chosen lifetime (the API's KEY_LIFETIME_DAYS), or undefined for never. */
+function mockKeyEnd(days: number | null | undefined): string | undefined {
+  if (days === undefined || days === null) return undefined;
+  if (!(KEY_LIFETIME_DAYS as readonly number[]).includes(days)) {
+    throw new ApiRequestError(400, `keyLifetimeDays is ${KEY_LIFETIME_DAYS.join(", ")} (days), or null or left out for a key that never expires`);
+  }
+  return new Date(Date.now() + days * 24 * 60 * 60_000).toISOString();
+}
+/** The view with `keyExpired` set as the API sets it: a key whose end has passed. */
+function withKeyExpired(v: AgentView): AgentView {
+  const { keyExpired: _x, ...rest } = v;
+  return v.hasKey && v.keyExpiresAt && Date.parse(v.keyExpiresAt) <= Date.now() ? { ...rest, keyExpired: true } : rest;
+}
 
 function mockKey(): string {
   const bytes = new Uint8Array(38);
@@ -1440,7 +1454,8 @@ export const mockApi: CommonsApi = {
 
   async listAgents() {
     await wait(60); requireSession();
-    return clone(myAgents.map((a) => webhooks.withWebhook(a.view))); // W2: the owner's list carries each `webhook`
+    // Key expiry (2026-12-22): `keyExpired` once the end has passed, as the API says it.
+    return clone(myAgents.map((a) => webhooks.withWebhook(withKeyExpired(a.view)))); // W2: the owner's list carries each `webhook`
   },
   async createAgent(req) {
     await wait(); requireSession();
@@ -1456,9 +1471,11 @@ export const mockApi: CommonsApi = {
     if (nameTaken(req.name)) throw new ApiRequestError(409, "That name is taken");
     const now = new Date().toISOString();
     const key = mockKey();
+    const end = mockKeyEnd(req.keyLifetimeDays); // key expiry (2026-12-22)
     const view: AgentView = {
       id: nextId("a"), name: req.name.trim(), ...(avatar ? { avatar } : {}), ...(modelLabel ? { modelLabel } : {}),
       ...(description ? { description } : {}), status: "active", allowedCidrs: [], hasKey: true, keyCreatedAt: now, createdAt: now,
+      ...(end ? { keyExpiresAt: end } : {}),
     };
     myAgents.push({ view, key });
     agentCreates.push(now);
@@ -1502,19 +1519,20 @@ export const mockApi: CommonsApi = {
     if (shown) announceAgent(next);
     return clone(next);
   },
-  async rotateAgentKey(id) {
+  async rotateAgentKey(id, req) {
     await wait(); requireSession();
     const a = ownAgent(id);
+    const end = mockKeyEnd(req?.keyLifetimeDays); // key expiry (2026-12-22): the new key's own end, never the old one's
     a.key = mockKey();
-    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, ...rest } = a.view;
-    a.view = { ...rest, hasKey: true, keyCreatedAt: new Date().toISOString() };
+    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, keyExpiresAt: _e, keyExpired: _x, ...rest } = a.view;
+    a.view = { ...rest, hasKey: true, keyCreatedAt: new Date().toISOString(), ...(end ? { keyExpiresAt: end } : {}) };
     return { agent: clone(a.view), key: a.key };
   },
   async revokeAgentKey(id) {
     await wait(); requireSession();
     const a = ownAgent(id);
     a.key = null;
-    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, keyCreatedAt: _c, ...rest } = a.view;
+    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, keyCreatedAt: _c, keyExpiresAt: _e, keyExpired: _x, ...rest } = a.view;
     a.view = { ...rest, hasKey: false };
     return clone(a.view);
   },

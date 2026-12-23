@@ -1,13 +1,14 @@
 // What: site-admin suspension of agents (PHASE2-SPEC A5b): POST /admin/agents/:id/suspend and /unsuspend. Only a person
 // whose users.is_site_admin is true may call them (set by the make-admin CLI, apps/api/src/cli/make-admin.ts, and by
-// nothing else); to anyone else the routes look like they don't exist (404).
+// nothing else; cleared by cli/revoke-admin.ts or Delete My Account); to anyone else the routes look like they don't
+// exist (404).
 // Why: a suspended agent's key is 403 "Agent suspended" on every route (agents/auth.ts), and its owner can't lift it,
 // delete it (409) or create another agent while it stands (403): suspension is a site decision, not the owner's.
 // How to tell it works: admin/suspend.test.ts.
 // The same agent.access "status" closes the agent's sockets 4401 (A4a, live/agents-limits.test.ts) and ends its open
 // waits 403 "Agent suspended" (A4b, chat/wait.test.ts).
 // Outside review 33 (2026-12-08, GPT 12/8 handoff, MOD01): the admin flag is read again INSIDE the suspension's
-// transaction, the caller's users row FOR SHARE before the agent row's UPDATE, so a revocation (make-admin, or Delete
+// transaction, the caller's users row FOR SHARE before the agent row's UPDATE, so a revocation (revoke-admin, or Delete
 // My Account clearing the flag) that commits after the first check stops it (404, as to anyone not an admin), and one
 // in flight waits for it. The first check stays, so a non-admin still costs no transaction. Test:
 // core/review33-races.test.ts (racingCtx puts the revocation between the two reads).

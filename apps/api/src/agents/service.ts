@@ -16,13 +16,19 @@
 // key use (last used, allowed_cidrs, new_ip) is agents/auth.ts.
 // PHASE3-SPEC B5 (2026-12-03): deleteAgent releases the agent's card assignments in every room it leaves
 // (boards/release.ts releaseSeat, in the same transaction, before holdName).
+// Key expiry (2026-12-22, an outside security review; agents/key-expiry.test.ts): create and rotate take the new key's
+// lifetime (keyLifetimeDays: 30, 90 or 365; absent or null = never, the default), counted from that moment on the app
+// clock. A rotate never carries the old key's end over: a new key is a new choice, and a key copied forward would be born
+// with less time than the owner just picked. The end can't be edited on an existing key (PATCH refuses the field): a
+// longer life for a key that may have leaked would undo the reason for setting one; ROTATE KEY with a new choice is the
+// way. Rotate, revoke and delete clear the end and its notice with the other key columns.
 // What makes it stale: A4a (agent.access must close
-// sockets on rotate, revoke and delete), Phase 3 (second key, grace rotation, expiry). A5b's site-admin suspend is
+// sockets on rotate, revoke and delete), Phase 3 (second key, grace rotation). A5b's site-admin suspend is
 // admin/service.ts; the HAS_SUSPENDED and SUSPENDED_NO_DELETE checks here are what keep the owner from escaping it.
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  agentNameProblem, normalizeSignature, type Actor, type AgentSelfView, type AgentView, type AgentWebhookView, type CreatedAgentKey,
-  type RoomMember, type SpriteAvatar,
+  agentNameProblem, KEY_LIFETIME_DAYS, normalizeSignature, type Actor, type AgentSelfView, type AgentView, type AgentWebhookView, type CreatedAgentKey,
+  type KeyLifetimeDays, type RoomMember, type SpriteAvatar,
 } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks, agents, notifications, roomMembers, users } from "../db/schema.js";
 import { toWebhookView, webhookRowsOf } from "../webhooks/view.js";
@@ -35,7 +41,7 @@ import { claimName, holdName } from "../core/names.js";
 import { msOf, nowOf, stamp } from "../core/clock.js";
 import { releaseTitles } from "../honors/service.js"; // card #15, ruling 8: a deleted agent's titles go with it
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
-import { newKey, type AgentRow } from "./keys.js";
+import { endSql, keyExpired, keyExpiryFrom, newKey, NO_KEY_COLUMNS, type AgentRow } from "./keys.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember, type Dropped } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import type { CardRow } from "../boards/service.js";
@@ -53,12 +59,24 @@ export const AGENT_NOT_FOUND = "Agent not found";
 export const PEOPLE_ONLY = "Only people manage agents";
 export const HAS_SUSPENDED = "One of your agents is suspended";
 export const SUSPENDED_NO_DELETE = "A suspended agent can't be deleted";
+/** Key expiry (2026-12-22): the 400 for any keyLifetimeDays but the offered ones. */
+export const KEY_LIFETIME_WORDS =
+  `keyLifetimeDays is ${KEY_LIFETIME_DAYS.join(", ")} (days), or null or left out for a key that never expires`;
+
+/** A request's keyLifetimeDays: one of KEY_LIFETIME_DAYS, or null for never (absent too); anything else is 400. */
+export function cleanKeyLifetime(v: unknown): KeyLifetimeDays | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "number" && (KEY_LIFETIME_DAYS as readonly number[]).includes(v)) return v as KeyLifetimeDays;
+  throw new HttpError(400, KEY_LIFETIME_WORDS);
+}
 
 /**
  * `webhook` (WEBHOOK-SPEC 5.1): the agent's address as its owner sees it; passed only by the owner's GET /agents and the
  * webhook routes, never by the agent's own views (toSelfView builds from this without it).
+ * Key expiry (2026-12-22): `keyExpiresAt` while the key has an end, and `keyExpired` once `nowMs` (the app clock; every
+ * owner's view passes it) has reached it. toSelfView passes none: the agent's own view carries no key fields.
  */
-export function toAgentView(a: AgentRow, webhook?: AgentWebhookView): AgentView {
+export function toAgentView(a: AgentRow, webhook?: AgentWebhookView, nowMs?: number): AgentView {
   const avatar = parseAvatar(a.avatar);
   return {
     id: a.id,
@@ -72,6 +90,8 @@ export function toAgentView(a: AgentRow, webhook?: AgentWebhookView): AgentView 
     hasKey: a.keyHash != null,
     ...(a.pilotRoomId ? { pilot: true as const } : {}),
     ...(a.keyCreatedAt && a.keyHash ? { keyCreatedAt: a.keyCreatedAt.toISOString() } : {}),
+    ...(a.keyExpiresAt && a.keyHash ? { keyExpiresAt: a.keyExpiresAt.toISOString() } : {}),
+    ...(a.keyHash && nowMs !== undefined && keyExpired(a, nowMs) ? { keyExpired: true as const } : {}),
     ...(a.keyLastUsedAt ? { keyLastUsedAt: a.keyLastUsedAt.toISOString() } : {}),
     ...(a.keyLastUsedIp ? { keyLastUsedIp: a.keyLastUsedIp } : {}),
     createdAt: a.createdAt.toISOString(),
@@ -144,13 +164,16 @@ export async function listAgents(ctx: Ctx, actor: Actor): Promise<AgentView[]> {
   const hooks = await webhookRowsOf(ctx.db, rows.map((r) => r.id));
   return rows.map((r) => {
     const w = hooks.get(r.id);
-    return toAgentView(r, w ? toWebhookView(w, r) : undefined);
+    return toAgentView(r, w ? toWebhookView(w, r, msOf(ctx)) : undefined, msOf(ctx));
   });
 }
 
 // ---------------------------------------------------------------- writes
 
-type NewAgentInput = { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null };
+type NewAgentInput = {
+  name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null;
+  keyLifetimeDays?: KeyLifetimeDays | null; // key expiry (2026-12-22): the first key's lifetime; none = never
+};
 type PilotIdentity = { roomId: string; model: string; persona?: string };
 async function makeAgentRow(
   ctx: Ctx,
@@ -175,6 +198,7 @@ async function makeAgentRow(
       if (existing) throw new HttpError(409, "You already have a house agent in this pilot room");
     }
     const created = stamp(ctx); // the agent and its first key, one time (the app clock's, PHASE3-SPEC C0a)
+    const keyEnd = k ? keyExpiryFrom(msOf(ctx), input.keyLifetimeDays) : null; // key expiry: counted from now
     const dayAgo = new Date(nowOf(ctx).getTime() - 24 * 60 * 60 * 1000).toISOString();
     const [c] = await tx
       .select({
@@ -192,6 +216,7 @@ async function makeAgentRow(
       .values({
         ownerUserId: actor.id, name, avatar, modelLabel, description,
         ...(k ? { keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: created } : {}),
+        ...(keyEnd ? { keyExpiresAt: endSql(keyEnd) } : {}),
         ...(pilot ? { pilotRoomId: pilot.roomId, pilotModel: pilot.model, pilotPersona: pilot.persona ?? null } : {}),
         createdAt: created,
       })
@@ -206,10 +231,10 @@ async function makeAgentRow(
 
 export async function createAgent(ctx: Ctx, actor: Actor, input: NewAgentInput, meta: RequestMeta): Promise<CreatedAgentKey> {
   const k = newKey();
-  return { agent: toAgentView(await makeAgentRow(ctx, actor, input, meta, k)), key: k.key };
+  return { agent: toAgentView(await makeAgentRow(ctx, actor, input, meta, k), undefined, msOf(ctx)), key: k.key };
 }
 export async function createPilotAgent(ctx: Ctx, actor: Actor, name: string, pilot: PilotIdentity, meta: RequestMeta): Promise<AgentView> {
-  return toAgentView(await makeAgentRow(ctx, actor, { name, modelLabel: pilot.model }, meta, undefined, pilot));
+  return toAgentView(await makeAgentRow(ctx, actor, { name, modelLabel: pilot.model }, meta, undefined, pilot), undefined, msOf(ctx));
 }
 
 export async function updateAgent(
@@ -259,7 +284,7 @@ export async function updateAgent(
     if (JSON.stringify(before.allowedCidrs) !== JSON.stringify(after.allowedCidrs)) await announceAgentAccess(ctx, id, "key");
     // What its RoomMember / Author shows changed: tell every room it's in (after commit, best-effort).
     if (memberFieldsChanged(before, after)) await publishMemberUpdated(ctx, { type: "agent", id });
-    return toAgentView(after);
+    return toAgentView(after, undefined, msOf(ctx));
   });
 }
 
@@ -293,15 +318,22 @@ function onePerAgent<T>(id: string, job: () => Promise<T>): Promise<T> {
 }
 
 /** A new key; the old one stops working in the same statement (one key per agent). Shown only in this response. */
-export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<CreatedAgentKey> {
+export async function rotateKey(
+  ctx: Ctx, actor: Actor, id: string, meta: RequestMeta, opts: { keyLifetimeDays?: KeyLifetimeDays | null } = {},
+): Promise<CreatedAgentKey> {
   id = canonId(id);
   const existing = await ownAgent(ctx, actor, id);
   if (existing.pilotRoomId) throw new HttpError(403, "A house agent cannot issue a Commons API key");
   const k = newKey();
+  // Key expiry (2026-12-22): the new key's end is the lifetime chosen now, from now; never the old key's (see the header).
+  const end = keyExpiryFrom(msOf(ctx), opts.keyLifetimeDays);
   const row = await ctx.db.transaction(async (tx) => {
     const [row] = await tx
       .update(agents)
-      .set({ keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: stamp(ctx), keyLastUsedAt: null, keyLastUsedIp: null })
+      .set({
+        keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: stamp(ctx), keyLastUsedAt: null, keyLastUsedIp: null,
+        keyExpiresAt: end ? endSql(end) : null, keyExpiryNoticeAt: null,
+      })
       .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
@@ -310,18 +342,18 @@ export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: sockets opened with the old key close (4401)
-  return { agent: toAgentView(row), key: k.key };
+  return { agent: toAgentView(row, undefined, msOf(ctx)), key: k.key };
 }
 
 /** No key at all until the next rotate. Idempotent: revoking a revoked key changes and audits nothing. */
 export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<AgentView> {
   id = canonId(id);
   const before = await ownAgent(ctx, actor, id);
-  if (before.keyHash == null) return toAgentView(before);
+  if (before.keyHash == null) return toAgentView(before, undefined, msOf(ctx));
   const row = await ctx.db.transaction(async (tx) => {
     const [row] = await tx
       .update(agents)
-      .set({ keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+      .set({ ...NO_KEY_COLUMNS })
       .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
@@ -330,7 +362,7 @@ export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: its open sockets close (4401)
-  return toAgentView(row);
+  return toAgentView(row, undefined, msOf(ctx));
 }
 
 /** deleteAgent starts over this many times when the agent's rooms change under it, then answers 409. */
@@ -378,7 +410,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       const views = await Promise.all(memberships.map(async (m) => ({ roomId: m.roomId, view: await memberView(tx, m) })));
       await tx
         .update(agents)
-        .set({ status: "deleted", keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null, pilotPersona: null })
+        .set({ status: "deleted", ...NO_KEY_COLUMNS, pilotPersona: null })
         .where(eq(agents.id, id));
       // Every row removed here gets its member.left: the delete returns what it removed, and the views cover it.
       const gone = await tx

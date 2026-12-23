@@ -400,6 +400,20 @@
       "when": 1797947678979,
       "tag": "0056_ip_erase",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797981398516,
+      "tag": "0057_audit_chain",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797998080046,
+      "tag": "0058_key_expiry",
+      "breakpoints": true
     }
   ]
 }

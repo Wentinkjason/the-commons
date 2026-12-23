@@ -13,7 +13,7 @@
 // What makes it stale: a second API process (online now is this process's sockets, like the hub), page-view tracking
 // or a sessions last-seen column (then "active" should move to it), system messages, or mods getting a view.
 import type { FastifyInstance } from "fastify";
-import { and, gt, gte, isNotNull, isNull, lt, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, gt, gte, isNotNull, isNull, lt, ne, notInArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import {
   ACTIVE_SIGNAL, MESSAGES_COUNTED, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, ROOMS_COUNTED, ROOM_RESTORE_DAYS, TABLES_COUNTED,
   SITE_NUMBERS_CACHE_MS, SITE_NUMBERS_DAYS, type DayCount, type DayMessages, type SiteNumbers,
@@ -24,6 +24,7 @@ import type { Ctx } from "../core/common.js";
 import { msOf } from "../core/clock.js";
 import { memberOfKey, type Presence } from "../live/presence.js";
 import { siteAdminGate } from "./routes.js";
+import { SHELL_ACTIONS } from "../admin/site-admin.js";
 
 export const NUMBERS_PATH = "/api/v1/admin/numbers";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -103,7 +104,9 @@ export async function countSiteNumbers(db: Db, presence: Presence, now: number):
       week: int(sql`count(distinct ${auditLog.actorId})`),
     })
     .from(auditLog)
-    .where(and(sql`${auditLog.actorType} = 'user'`, gte(auditLog.at, week), lt(auditLog.at, to)));
+    // 2026-12-22: not the rows the server's shell wrote about a person (make-admin, revoke-admin): their actor is the
+    // person acted on, who did nothing (admin/site-admin.ts).
+    .where(and(sql`${auditLog.actorType} = 'user'`, notInArray(auditLog.action, [...SHELL_ACTIONS]), gte(auditLog.at, week), lt(auditLog.at, to)));
 
   const posted = await db
     .select({ day: utcDay(messages.createdAt), type: messages.authorType, n: int(sql`count(*)`) })

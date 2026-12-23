@@ -141,12 +141,25 @@ check_free() {
 check_free "$BACKUP_DIR"
 [ "$files_here" = 0 ] || check_free "$FILES_SRV"
 
-"${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx postgres || fail "the postgres service isn't running (cd $HERE && docker compose -f docker-compose.prod.yml up -d postgres)"
+# grep without -q on purpose (2026-12-22): -q leaves at the first match, the still-writing docker dies on the closed pipe,
+# and pipefail reads that as "not running": now and then a good night would have been refused (dump-crypt.test.sh on Linux: red in 5 of 16 runs before, 0 of 20 after).
+"${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -x postgres > /dev/null || fail "the postgres service isn't running (cd $HERE && docker compose -f docker-compose.prod.yml up -d postgres)"
 
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 final="$BACKUP_DIR/commons-$stamp.dump"
 partial="$final.partial"
 trap 'rm -f "$partial"' EXIT
+
+# Audit chain (2026-12-22, docs/AUDIT-CHAIN-SPEC.md section 6): the newest audit seal's number and first 16 hex, read
+# before the dump (so the dump holds it), go off the box as a tag on tonight's restic snapshot and into the ok line.
+# Never fatal: a database before migration 0057, with nothing sealed yet, or any other answer says "audit seal: none".
+audit_seal="$("${COMPOSE[@]}" exec -T postgres psql -U "$DB_USER" -d "$DB" -tAq -c "SELECT seq || ':' || left(hash, 16) FROM audit_seals ORDER BY seq DESC LIMIT 1" 2>/dev/null || true)"
+seal_tag=()
+seal_line="audit seal: none"
+if [[ "$audit_seal" =~ ^([0-9]+):([0-9a-f]{16})$ ]]; then
+  seal_tag=(--tag "audit-seal-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}")
+  seal_line="audit seal #${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+fi
 
 # -Fc: custom format, compressed, restorable table by table with pg_restore. -T: no TTY, so the bytes come through clean.
 if ! "${COMPOSE[@]}" exec -T postgres pg_dump -U "$DB_USER" -d "$DB" -Fc --no-owner > "$partial"; then
@@ -205,7 +218,7 @@ if [ -n "$RESTIC_REPOSITORY" ]; then
     RESTIC_MOUNTS=(-v "$FILES_SNAPS/$stamp/files":/files:ro)
     paths+=(/files)
   fi
-  snap="$(restic_run backup --json --tag nightly --exclude files/tmp --exclude files/h "${paths[@]}" | grep -o '"snapshot_id":"[0-9a-f]*"' | tail -n 1 | cut -d'"' -f4)" \
+  snap="$(restic_run backup --json --tag nightly ${seal_tag[@]+"${seal_tag[@]}"} --exclude files/tmp --exclude files/h "${paths[@]}" | grep -o '"snapshot_id":"[0-9a-f]*"' | tail -n 1 | cut -d'"' -f4)" \
     || fail "off-box: restic backup failed (the local dump $final is kept)"
   RESTIC_MOUNTS=()
   [ -n "$snap" ] || fail "off-box: restic gave no snapshot id (the local dump $final is kept)"
@@ -226,7 +239,7 @@ else
   echo "WARNING: the local dumps are NOT encrypted (no DUMP_PUBLIC_KEY in infra/.env; docs/DEPLOY.md \"Encrypted dumps\")" >&2
 fi
 
-line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(night_stamps | wc -l) kept; $local_line; $files_line; $offbox_line)"
+line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(night_stamps | wc -l) kept; $local_line; $files_line; $offbox_line; $seal_line)"
 rm -f "$FAILED_MARK" "$HOME/commons-BACKUP-FAILED"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" > "$OK_MARK"
 echo "$line"

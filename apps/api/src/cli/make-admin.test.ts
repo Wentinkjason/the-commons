@@ -15,12 +15,12 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { PGlite } from "@electric-sql/pglite";
 import { lockPgliteDir, PGLITE_LOCK_FILE } from "../db/pglite-lock.js";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { users } from "../db/schema.js";
+import { auditLog, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person } from "../testing/people.js";
 import { InProcessBus } from "../live/bus.js";
@@ -79,9 +79,16 @@ describe("A5b: make-admin", () => {
     expect(t.out[0]).toBe("Store: PGlite (test)");
     expect(t.out[1]).toBe(`Ada Admin (${p.id}) is now a site admin.`);
     expect(await isAdmin(p.id)).toBe(true);
+    // 2026-12-22 (outside review): the grant leaves an audit row. The shell has no user, so the row names the person as
+    // actor and target, and the action says it came from the shell; no room, no address.
+    const rowsFor = () => db.select().from(auditLog).where(and(eq(auditLog.target, `user:${p.id}`), like(auditLog.action, "site_admin.%")));
+    expect(await rowsFor()).toMatchObject([
+      { actorType: "user", actorId: p.id, action: "site_admin.grant.shell", roomId: null, ip: null },
+    ]);
     const again = deps();
     expect(await main([email], {}, again.d)).toBe(0);
     expect(again.out[1]).toMatch(/already is a site admin/);
+    expect(await rowsFor()).toHaveLength(1); // nothing changed, nothing written
 
     // And now the admin routes answer for them (before: 404).
     const owner = await person(app);
@@ -94,7 +101,7 @@ describe("A5b: make-admin", () => {
     const t = deps();
     expect(await main(["nobody@example.com"], {}, t.d)).toBe(1);
     expect(t.err).toEqual(["No person has that email in this store."]);
-    for (const argv of [[], ["a@example.com", "b@example.com"], ["not-an-email"]]) {
+    for (const argv of [[], ["a@example.com", "b@example.com"], ["not-an-email"], ["a@example.com", "--last"]]) {
       const u = deps();
       expect(await main(argv, {}, u.d)).toBe(1);
       expect(u.err).toEqual([USAGE]);

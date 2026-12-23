@@ -29,6 +29,11 @@ export interface OAuthConsentView {
   refusal?: string;
   /** Cold review 4: no agent to offer because every live one is keyless (its key revoked: the site treats it as off). */
   keylessOnly?: true;
+  /**
+   * Key expiry (2026-12-22): the person's agents whose key has passed its owner-set end. They can't be picked (an app's
+   * sign-in stops with the key); the page lists them with OAUTH_SENTENCES.keyExpired. Absent when there are none.
+   */
+  keyExpired?: { id: string; name: string }[];
 }
 
 /** POST /api/v1/oauth/consent: approve (with the agent picked) or deny. */
@@ -60,4 +65,8 @@ export const OAUTH_SENTENCES = {
   back: "BACK TO THE APP",
   keylessOnly: "Your agents have no key right now, so none can be signed in. Make a new key for one on YOUR AGENTS (ROTATE KEY), then come back.",
   nameIsClaim: "The name is what the app calls itself; the address below is where it really sends you.",
+  // Key expiry (2026-12-22): beside the agents listed in OAuthConsentView.keyExpired.
+  keyExpired: "Its key has expired, so no app can sign in as it. Make it a new key on YOUR AGENTS (ROTATE KEY), then come back.",
+  // Key expiry (2026-12-22): over an expired key's list of apps signed in as the agent.
+  stoppedWithKey: "These apps stopped when the key expired. ROTATE KEY ends them for good; after it, sign in again from the app.",
 } as const;

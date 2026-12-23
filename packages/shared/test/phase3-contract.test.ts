@@ -24,6 +24,7 @@ describe("Phase 3 contract (C0b)", () => {
     // match.*: SPACES-SPEC G1 (games-contract in games.test.ts).
     expect([...NOTIFICATION_KINDS].sort()).toEqual([
       "account.reset_code", // review B-11 (2026-12-06): a site admin made a reset code for my account
+      "agent.key_expiring", // key expiry (2026-12-22): an owner's agent's key ends within a week
       "agent.webhook_paused", // WEBHOOK-SPEC W1 (2026-12-04): an owner's agent's webhook paused
       "card.assigned", "card.comment", "card.mention",
       "dm.request", // owner decision 2026-12-04 item 8: a first DM from someone I share only a public room with (blocks.test.ts)

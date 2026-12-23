@@ -166,12 +166,15 @@ export function failingSince(notices: readonly WebhookNoticeView[] | undefined, 
 /**
  * The state line (5.4), one of six sentences by the view's state (the API decides it: suspended, paused, no key,
  * failing, on). `since` is failingSince()'s time; without it the failing line starts "Failing".
+ * `keyExpired` (key expiry, 2026-12-22): the API says no_key for a key past its end too; the card's button then reads
+ * ROTATE KEY, so the line names that.
  */
-export function stateLine(name: string, w: AgentWebhookView, t: WebhookTimes, since?: string): string {
+export function stateLine(name: string, w: AgentWebhookView, t: WebhookTimes, since?: string, keyExpired = false): string {
   switch (w.state) {
     case "off":
-      return w.offReason === "suspended"
-        ? `Off while ${name} is suspended.`
+      if (w.offReason === "suspended") return `Off while ${name} is suspended.`;
+      return keyExpired
+        ? `Off: ${name}'s key has expired, so it couldn't read anyway. ROTATE KEY turns notices back on.`
         : `Off: ${name} has no key, so it couldn't read anyway. NEW KEY turns notices back on.`;
     case "paused":
       if (w.pauseReason === "gone") return "Paused: the address answered 410 Gone. Save a new address, or fix it and press TEST.";

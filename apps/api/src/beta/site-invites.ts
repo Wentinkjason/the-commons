@@ -110,7 +110,7 @@ export function checkMint(req: CreateSiteInviteRequest): { uses: number; days: n
 
 /**
  * Mint one invite. `actor` null: the shell (cli/invite.ts), which has no audit actor (audit_log needs one; the shell is
- * the record, as for make-admin). An admin's mint is audited `site_invite.create`, target `site_invite:<id>`: ids only,
+ * the record). An admin's mint is audited `site_invite.create`, target `site_invite:<id>`: ids only,
  * never the code or the note. Returns the code this once, formatted for reading.
  */
 export async function mintSiteInvite(db: Db, actor: Actor | null, req: CreateSiteInviteRequest, now: number, meta: RequestMeta = {}): Promise<CreatedSiteInvite> {

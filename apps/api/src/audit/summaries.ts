@@ -72,6 +72,8 @@ export class AuditSummaries {
   private readonly ipsPerAgent: number;
   /** window start (ms) -> its counts */
   private readonly windows = new Map<number, Window>();
+  /** Window starts a flush has taken and is writing -> how many flushes (oldestHeld counts them as held). */
+  private readonly writing = new Map<number, number>();
   private held = 0;
   /** Keys refused because SUMMARY_MAX_KEYS was reached (logged at the next flush, then reset). */
   dropped = 0;
@@ -124,6 +126,19 @@ export class AuditSummaries {
   }
 
   /**
+   * The start (ms) of the oldest window still held, or null: its rows will be written with `at` = that start, so the
+   * audit sealer (audit/chain.ts) never seals past it (2026-12-22, docs/AUDIT-CHAIN-SPEC.md section 4). A window
+   * flush() has taken and is still writing counts as held (review 2026-12-22): without that, a seal tick during the
+   * retried write of a window older than SEAL_LAG_MS (after a database outage) sealed past it, and its rows then
+   * committed inside a sealed range: a permanent false BROKEN.
+   */
+  oldestHeld(): number | null {
+    let oldest: number | null = null;
+    for (const start of [...this.windows.keys(), ...this.writing.keys()]) if (oldest === null || start < oldest) oldest = start;
+    return oldest;
+  }
+
+  /**
    * Write every window that has ended (or every window, `all`, at app close) as audit rows, `at` = the window's start.
    * The windows are taken out before the write, so two flushes never write one twice; a failed write puts them back
    * (not at close). The 500-row chunks go in one transaction (repair 2026-12-02): before, a failure on a later chunk put
@@ -141,6 +156,8 @@ export class AuditSummaries {
       taken.push([start, [...w.counts.values()]]);
       this.held -= w.counts.size;
       this.windows.delete(start);
+      // Marked as being written in the same step it leaves `windows`, so oldestHeld never misses it.
+      this.writing.set(start, (this.writing.get(start) ?? 0) + 1);
     }
     if (this.dropped && opts.log) opts.log.warn({ dropped: this.dropped }, "audit summaries: keys dropped at the cap");
     this.dropped = 0;
@@ -152,8 +169,16 @@ export class AuditSummaries {
       });
       return rows.length;
     } catch (err) {
+      // Put back first; the finally below unmarks after, so there is no moment a failed window is neither.
       if (!opts.all) for (const [start, list] of taken) for (const c of list) this.add(start, c);
       throw err;
+    } finally {
+      // After the commit (or the put-back): the rows are in the table, or the window is held again.
+      for (const [start] of taken) {
+        const n = (this.writing.get(start) ?? 1) - 1;
+        if (n > 0) this.writing.set(start, n);
+        else this.writing.delete(start);
+      }
     }
   }
 

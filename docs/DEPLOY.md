@@ -251,11 +251,23 @@ this once; only its hash is stored. Open the link, sign up. Then make that accou
 dc run --rm api npm run make-admin -w apps/api -- you@example.org
 ```
 
+It prints the store, then `<name> (<id>) is now a site admin.`, and writes one audit row (`site_admin.grant.shell`,
+target `user:<id>`; docs/ADMIN.md "Who is a site admin").
+
 (On Postgres both CLIs work while the API runs: Postgres takes writers side by side, and the API reads invites and
 the admin flag from the database on every request. `make-admin`'s "an API is answering" check looks at port 3000
 inside its own one-off container, where nothing listens.)
 
 Sign out and in again (or reload): PROFILE now has **SITE ADMIN: INVITES / REPORTS**.
+
+To take the flag away later, the same way:
+
+```sh
+dc run --rm api npm run revoke-admin -w apps/api -- them@example.org
+```
+
+Their next admin request is refused; they stay signed in as a member. It refuses the last site admin unless you add
+`--last` (then nobody can open the admin pages until make-admin runs again).
 
 ## 11. Invite the friends
 
@@ -622,6 +634,11 @@ it with the `dropdb` line the script prints (`dc exec postgres psql -U commons -
 If the dump is older than the code's newest migration and you are **not** rolling the code back, run
 `dc run --rm api npm run db:migrate -w apps/api` afterwards (until then `/api/v1/ready` answers 503 "missing
 migrations", and `restore.sh` says so instead of "restore ok").
+**The audit chain after a restore** (2026-12-22, docs/AUDIT-CHAIN-SPEC.md section 4): `restore.sh` restores the
+whole dump, where the triggers are made after the data, so audit rows keep their salts and commitments; run
+`dc run --rm api npm run audit:verify -w apps/api` on the restored database and expect "intact". Never restore
+`audit_log` data-only into an existing schema: the insert trigger would make new commitments and every sealed row with
+an address would read as changed, for good.
 Since 2026-12-04 (outside review M21): `restore.sh` and `backup.sh` share one lock (`/var/backups/commons/.commons-db.lock`,
 `flock`), so a restore waits up to 10 minutes for a running backup and the nightly backup waits for a restore; a
 Ctrl+C, a dropped SSH session or an unexpected error during the swap puts the old database back under its name, opens
@@ -668,6 +685,7 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | Is the webhook egress rule in place? (changes nothing) | `sudo ~/commons/infra/egress-guard.sh --check` (step 19) |
 | Webhooks off at once | `sed -i 's/^WEBHOOK_SEAL_KEY=.*/WEBHOOK_SEAL_KEY=/' .env && dc up -d api` |
 | The files snapshots, here and off the box | `~/commons/infra/restore-files.sh --list` |
+| Has anyone changed old audit rows? (changes nothing; docs/AUDIT-CHAIN-SPEC.md) | `dc run --rm api npm run audit:verify -w apps/api` ("audit chain intact: ..."; exit 1 and "BROKEN: <where>" otherwise). Against the seal kept off the box: `~/commons/infra/backup.sh --offbox-check` lists each night's `audit-seal-<n>-<hex>` tag; add `-- --expect <n>:<hex>` |
 
 ## 17. Pictures: removing, reporting, holding (only once files are on)
 
