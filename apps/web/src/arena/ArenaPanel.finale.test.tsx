@@ -5,6 +5,10 @@
 // key or press, or after FINALE_MAX_MS; a reconnect into an already-won arena shows the summary at once and plays
 // nothing old; reduced motion shows it at once; a repeated view plays nothing twice; and the backlog never delays a
 // legal turn (the action buttons and the board's picks come from the final state the moment it lands).
+// 2026-12-23 (the owner: "as soon as I end my turn it's my turn again and everything in the arena teleports"): that last
+// rule is turned round. The other units' turns now play first and my turn opens when they have (arena-pace.ts); the
+// buttons still come from the final state, and the board's taps take the moment they show. The cap counts from when
+// what was still to play has played.
 // How to tell it works: `npm test -w apps/web`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -127,11 +131,13 @@ describe("card #23 (4): the game-ending blow", () => {
     // The cap.
     act(() => root?.unmount());
     root = createRoot(host);
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
     await act(async () => { root!.render(<ArenaPanel room={room} table={tableOf(before, 1)} take={() => {}} reload={async () => {}} meId={ME} members={[]} />); });
     await act(async () => { root!.render(<ArenaPanel room={room} table={tableOf(after, 2)} take={() => {}} reload={async () => {}} meId={ME} members={[]} />); });
     expect(state()).toBe("finale");
-    await act(async () => { vi.advanceTimersByTime(FINALE_MAX_MS + 10); });
+    // (The mocked 3D board never says it has played: the cap, from when the blow's queue has run out.)
+    const blow = stage.boards[0].events.flat().reduce((t, e) => t + (e.kind === "walk" ? 1200 : 1500), 0);
+    await act(async () => { vi.advanceTimersByTime(FINALE_MAX_MS + blow + 10); });
     expect(host.querySelector("[data-summary]")).not.toBeNull();
   });
   it("a reconnect into an already-won arena: the summary at once, nothing old played", async () => {
@@ -147,7 +153,7 @@ describe("card #23 (4): the game-ending blow", () => {
     await render(tableOf(after, 2));
     expect(state()).toBe(after.status);
   });
-  it("the visual backlog never delays a legal turn: my actions are there the moment the view lands, the board's taps take", async () => {
+  it("2026-12-23: the monsters' turns play before mine opens; then my actions are there and the board's taps take", async () => {
     const { s, draw } = start();
     // Monsters' turns come first or after mine; play until it is my turn with a long batch just landed.
     const before = cloneArena(s);
@@ -158,7 +164,11 @@ describe("card #23 (4): the game-ending blow", () => {
     await render(tableOf(before, 1));
     await render(tableOf(s, 2));
     expect(stage.boards[0].events.at(-1)!.length).toBeGreaterThan(0); // a backlog handed to the board
-    expect(host.querySelector('.arena-actions button[data-act="wait"]')).not.toBeNull(); // and my turn is open now
+    expect(host.querySelector('.arena-actions button[data-act="wait"]')).toBeNull(); // my turn waits while it plays
+    expect(host.querySelector(".arena-strip.mine")).toBeNull();
+    expect(stage.boards[0].shown.at(-1)!.moves.length + stage.boards[0].shown.at(-1)!.targets.length).toBe(0);
+    await act(async () => { (host.querySelector('button[data-act="skip"]') as HTMLButtonElement).click(); }); // or it plays out
+    expect(host.querySelector('.arena-actions button[data-act="wait"]')).not.toBeNull(); // and my turn is open
     expect(host.querySelector(".arena-strip.mine")).not.toBeNull();
     expect(stage.boards[0].shown.at(-1)!.moves.length + stage.boards[0].shown.at(-1)!.targets.length).toBeGreaterThan(0);
   });

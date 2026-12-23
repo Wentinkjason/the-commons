@@ -53,7 +53,7 @@ import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import { agentPerms, assertNotMuted, openMute, visibleSql } from "../core/access.js";
 import { barFor, standingOf, takeSavedSeat } from "../moderation/seats.js";
-import { inviteStatus } from "./invites.js"; // M1 (2026-12-05): the invite list's one status rule
+import { inviteRef, inviteStatus } from "./invites.js"; // M1 (2026-12-05): the invite list's one status rule
 import { settleInviteNotices } from "../people/settle.js"; // PEOPLE (2026-12-06): JOIN settles the room.invite row
 import { nowOf, stamp } from "../core/clock.js";
 import { reservePersonWrite } from "../core/limits.js";
@@ -331,7 +331,7 @@ export async function createInvite(
       .insert(invites)
       .values({ code, roomId, createdBy: actor.id, maxUses, expiresAt })
       .returning();
-    await audit(tx, ctx, actor, "invite.create", meta, roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.create", meta, roomId, inviteRef(code));
     return inv;
   }).catch(slot.failed);
   return toInvite(inv, made);
@@ -403,7 +403,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
         joinedAt: stamp(ctx),
       })
       .returning();
-    await audit(tx, ctx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.accept", meta, inv.roomId, inviteRef(code));
     if (inv.forUserId != null) await settleInviteNotices(tx, ctx, code); // PEOPLE: JOIN settles its bell row
     return { roomId: inv.roomId, joined };
   });

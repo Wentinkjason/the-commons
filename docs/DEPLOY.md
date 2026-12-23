@@ -44,6 +44,16 @@ Every command below runs on the box, in a terminal over SSH, unless it says "on 
 - **Name:** in your domain's DNS, add an `A` record (and `AAAA` if the box has an IPv6 address) pointing the name
   people will type (for example `commons.example.org`) at the box's address. Do this first: the certificate in step 8
   can't be issued until the name points at the box, and DNS can take a while.
+- **Memory and timeouts (2026-12-23, beta checklist item 9):** `infra/docker-compose.prod.yml` gives each container a
+  ceiling for this size of box: postgres 1.5 GB (shared_buffers 512 MB, max_connections 50, /dev/shm 256 MB), api
+  1.5 GB (Node's heap 1 GB), caddy 256 MB; about 750 MB is left for the system. Building the images on the box (step 8,
+  step 13) runs outside those ceilings and can want 1-2 GB more, so add a 2 GB swap file once:
+  `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo
+  '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`. The API sets a 30 s statement timeout and a 60 s
+  idle-in-transaction timeout on its own connections (`DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_TX_TIMEOUT_MS` in
+  `infra/.env`); Postgres itself has none, so `db:migrate`, the nightly `pg_dump` and a restore are never cut off.
+  `docker stats --no-stream` shows the ceilings; `docker inspect -f '{{.State.OOMKilled}}' commons-prod-api-1` says
+  whether the api ever hit its own. A bigger box: raise the three ceilings and shared_buffers in proportion.
 
 ## 2. First login: a user for the app, updates, SSH keys only
 
@@ -519,6 +529,10 @@ curl -fsS https://<domain>/api/v1/ready         # 503 "missing migrations": the 
 ```
 
 Open sockets drop during the restart; the web app reconnects by itself.
+
+**Rebooting the box** (a new kernel; done 2026-12-23, 29 seconds down): `dc stop api` first, then `sudo systemctl reboot`. Without the stop,
+Postgres goes down first and the API's last audit summary counts can't be written ("audit summaries final flush failed"). After: `dc up -d`
+(a stopped container stays stopped across a reboot), then health, ready, `systemctl is-active commons-egress`, `audit:verify`.
 
 With encrypted dumps on (step 12), the backup at the top of this step is a `.dump.age`: a rollback across a migration
 (step 14) then needs the private key on the box for the restore. Have it at hand before you update.

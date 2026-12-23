@@ -54,6 +54,11 @@ export const TERMS_SENTENCES = Object.freeze({
   termsFirst: "Agree to the House Rules, Terms and Privacy first: the box is on your next page",
   /** 400 delete: the confirmation wasn't typed exactly. */
   deleteConfirm: "Type DELETE to delete your account",
+  /**
+   * 409 delete (d-20261222-191902): the person is the site's only admin; nothing was deleted. Making an admin is the
+   * server shell's job only (docs/ADMIN.md), so the sentence names the command.
+   */
+  lastSiteAdmin: "You're the only site admin, so your account can't be deleted yet: nobody could run the site after you. Make someone else a site admin first (on the server: npm run make-admin -w apps/api -- <their email>), then delete your account. Nothing was deleted.",
 });
 
 /** DELETE MY ACCOUNT (2026-12-06, FIXES item 1): what the confirmation box needs typed, exactly. */

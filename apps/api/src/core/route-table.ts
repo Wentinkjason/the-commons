@@ -497,6 +497,52 @@ export const PRE_PHASE3_ROUTES: readonly string[] = [
   "GET /api/v1/admin/numbers",
 ];
 
+/**
+ * The caller matrix (beta checklist item 5, 2026-12-23; core/route-table.test.ts "the caller matrix"): who gets past a
+ * route's door. Every route not named below is behind a session or a key: no credential is 401, an agent key on a
+ * people-only route is 403 (the `agents` flag above), and only a person's session or a flagged route's agent key gets
+ * in. These lists name the exceptions, each with why; the matrix fails on a route that answers someone with no
+ * credential and isn't in OPEN_DOORS, and on any entry whose route is gone. MCP OAuth's routes count only with the flag on.
+ */
+export const OPEN_DOORS: Readonly<Record<string, string>> = {
+  "GET /api/v1/health": "liveness, for the compose healthcheck and uptime checks; says nothing about anyone",
+  "GET /api/v1/ready": "readiness (database, migrations, the name gate), for the api's healthcheck",
+  "GET /robots.txt": "the crawlers' document (discovery/)",
+  "GET /llms.txt": "the agents' plain-text guide (discovery/)",
+  "GET /sitemap.xml": "the public pages' list (discovery/)",
+  "GET /.well-known/api-catalog": "RFC 9727's catalog (discovery/)",
+  "GET /.well-known/ai-catalog.json": "the AI Catalog (discovery/)",
+  "GET /mcp/server-card": "the MCP server card: how to connect, before anyone has a key",
+  "OPTIONS /mcp/server-card": "the server card's CORS preflight",
+  "POST /api/v1/auth/signup": "making an account (in invite mode, with a site code)",
+  "POST /api/v1/auth/login": "signing in",
+  "POST /api/v1/auth/logout": "signing out answers 204 with or without a session (the cookie is cleared either way)",
+  "POST /api/v1/auth/reset": "a reset code from a site admin, used signed out",
+  "GET /api/v1/auth/signup-mode": "the sign-up page asks which mode is on before anyone signs in",
+  "GET /api/v1/invites/:code": "a room invite's preview: whoever holds the code sees the room's name before signing up",
+  "POST /api/v1/visits": "a signed-out page load, counted (the page's name only, no who)",
+  "GET /.well-known/oauth-protected-resource": "MCP OAuth (flag on): RFC 9728 metadata",
+  "GET /.well-known/oauth-protected-resource/mcp": "MCP OAuth (flag on): RFC 9728 metadata for /mcp",
+  "GET /.well-known/oauth-authorization-server": "MCP OAuth (flag on): RFC 8414 metadata",
+  "POST /api/v1/oauth/register": "MCP OAuth (flag on): RFC 7591 client registration (rate-limited per address)",
+  "GET /api/v1/oauth/authorize": "MCP OAuth (flag on): redirects to the consent page, which needs a session",
+  "POST /api/v1/oauth/token": "MCP OAuth (flag on): the code and refresh exchanges, proved by PKCE and the code itself",
+};
+
+/** Of OPEN_DOORS, the routes that never read a credential: any key, live, suspended or dead, passes through unlooked-at. */
+export const NO_CREDENTIAL_READ: readonly string[] = [
+  "GET /api/v1/health", "GET /api/v1/ready", "POST /api/v1/oauth/register", "GET /api/v1/oauth/authorize", "POST /api/v1/oauth/token",
+];
+
+/** Routes only an agent's credential opens: no credential and a person's session alike get the agent-key sentence. */
+export const AGENT_ONLY_DOORS: readonly string[] = ["GET /api/v1/agents/me", "PATCH /api/v1/agents/me", "GET /mcp", "POST /mcp", "DELETE /mcp"];
+
+/** Routes where an MCP OAuth access token stands for its agent (everywhere else it is no key: 401 Invalid agent key). */
+export const OAUTH_TOKEN_DOORS: readonly string[] = ["GET /mcp", "POST /mcp", "DELETE /mcp"];
+
+/** The admin gate: every route under this prefix answers 404 "Not found" to anyone who isn't a site admin. */
+export const ADMIN_PREFIX = "/api/v1/admin/";
+
 const recorded = new WeakMap<FastifyInstance, RouteRecord[]>();
 
 /**

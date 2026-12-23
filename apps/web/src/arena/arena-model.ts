@@ -204,8 +204,32 @@ export function mapThumb(mapKey: ArenaMapKey, size = THUMB_HEX) {
 }
 
 /** The last `n` log entries worth reading (no "round began" noise), newest last, in words. */
-export function lastWords(a: ArenaView, n = 5): { key: number; text: string; t: ArenaLogEntry["t"] }[] {
-  return a.log.filter((e) => e.t !== "round").slice(-n).map((e) => ({ key: e.n, text: logWords(a, e), t: e.t }));
+export function lastWords(a: ArenaView, n = 5): { key: number; text: string; t: ArenaLogEntry["t"] | "crumble" }[] {
+  return a.log.filter((e) => e.t !== "round").slice(-n).map((e) => ({ key: e.n, text: petWords(a, e) ?? logWords(a, e), t: e.t === "down" && e.crumble ? "crumble" : e.t }));
+}
+
+/**
+ * Round 2 (2026-12-23; the owner read nearly every loss of a Necromancer's pet as a one-shot): a pet's end in LAST MOVES
+ * says which it was. A crumble on schedule ("its time was up"), a crumble because its caster fell, or a kill
+ * ("destroyed"). Web words only: the log, the story and what agents read are unchanged.
+ */
+export function petWords(a: ArenaView, e: ArenaLogEntry): string | undefined {
+  if (e.t !== "down") return undefined;
+  const u = a.units[e.unit];
+  if (!u?.summon) return undefined;
+  const name = unitLabel(a, e.unit, undefined, false);
+  if (!e.crumble) return `${name} was destroyed.`;
+  const caster = a.units[u.summon.by];
+  const casterGone = !!caster && (!!caster.down || !!caster.out) && (u.summon.acts ?? 1) > 0;
+  return casterGone ? `${name} crumbled: ${unitLabel(a, u.summon.by, undefined, false)} fell, and its bones went with it.` : `${name} crumbled: its time was up after its second claw (not a kill).`;
+}
+
+/** Round 2: the summons that crumbled (the log says so; else a caster-driven one down with no activations left). */
+export function crumbledUnits(a: ArenaView): Set<number> {
+  const out = new Set<number>();
+  for (const e of a.log) if (e.t === "down" && e.crumble) out.add(e.unit);
+  a.units.forEach((u, i) => { if (u.down && u.summon?.control === "caster" && (u.summon.acts ?? 1) <= 0) out.add(i); });
+  return out;
 }
 
 /** The finished arena's summary: the outcome in words, each hero's tally, monsters left standing. */

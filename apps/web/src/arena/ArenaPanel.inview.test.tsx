@@ -2,7 +2,7 @@
 // What: the coordinator's read of arena-anim-areaheal-390.png (2026-12-06): on a phone the action menu sits under the
 // board, so pressing an action (HEALING CIRCLE, ATTACK...) left the pane scrolled to the button and the board mostly
 // above the pane's top: the action played out of sight. After an action pressed from the menu, the board is brought
-// back into the pane when less than 60% of it is in view (smoothly, or at once under reduced motion); left alone when
+// back into the pane when less than 60% of it is in view (at once since 2026-12-23: a smooth scroll moved SKIP under a finger); left alone when
 // it is in view. (Not a layout bug: the board keeps its height; tested by e2e/arena-anim.mjs's pictures too.)
 // How to tell it works: `npm test -w apps/web`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,12 +83,14 @@ const press = async () => {
 };
 
 describe("the board back in view after an action pressed from the menu (390, the areaheal picture)", () => {
-  it("scrolled so the board is mostly above the pane: brought back, centred, smoothly", async () => {
+  // 2026-12-23 (round 3 of the pace): at once, no longer smoothly: a smooth scroll still running when the round's SKIP
+  // appeared slid it away under a finger.
+  it("scrolled so the board is mostly above the pane: brought back, centred, at once", async () => {
     await mountAndPress();
     const spy = layout(150); // 150..530: only 110 of its 380 px below the pane's top at 420
     await press();
     expect(calls.act).toBe(1);
-    expect(spy).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(spy).toHaveBeenCalledWith({ block: "center", behavior: "auto" });
   });
   it("in view: left alone", async () => {
     await mountAndPress();

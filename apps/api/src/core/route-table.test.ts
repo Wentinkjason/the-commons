@@ -8,18 +8,30 @@
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, no port). With no Phase 3 route yet the
 // table is empty and the real-app check passes because nothing new exists; each slice adds its rows with its routes.
 // What makes it stale: a Phase 1-2 route added or removed outside Phase 3 (update PRE_PHASE3_ROUTES in the same commit).
+// Beta checklist item 5 (2026-12-23): the caller matrix at the end of this file walks every route and MCP tool against
+// every kind of key and session (its own header says what, why and how).
+import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CreatedAgentKey } from "@commons/shared";
+import { eq } from "drizzle-orm";
+import { SESSION_COOKIE, type CreatedAgentKey } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { AGENT_SUSPENDED, INVALID_KEY, NOT_FOR_AGENTS } from "../agents/auth.js";
+import { NO_AGENT_KEY } from "../agents/routes.js";
+import { agents } from "../db/schema.js";
+import { MCP_TOOLS, NEEDS_AGENT_KEY } from "../mcp/routes.js";
+import { CONSENT_PATH } from "../oauth/paths.js";
+import { AgentLimits } from "./limits.js";
 import { FILE_ROUTES } from "../files/routes.js";
 import { MODEL_ROUTES, isModelRoute } from "../models/routes.js";
 import { OAUTH_ROUTES } from "../oauth/routes.js";
-import { PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes, checkRouteTable, routeKey, type RouteRecord, type RouteRow } from "./route-table.js";
+import {
+  ADMIN_PREFIX, AGENT_ONLY_DOORS, NO_CREDENTIAL_READ, OAUTH_TOKEN_DOORS, OPEN_DOORS, PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes,
+  checkRouteTable, routeKey, type RouteRecord, type RouteRow,
+} from "./route-table.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -286,4 +298,185 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       expect(r.json(), `${row.method} ${row.url}`).toEqual({ error: NOT_FOR_AGENTS });
     }
   });
+});
+
+// ---- The caller matrix (beta checklist item 5, 2026-12-23) ----------------------------------------------------------
+// What: every route the app serves (with MCP OAuth on, so its routes too) against every kind of caller: nobody, a
+// person's session, a live agent key, a suspended agent's key, a revoked key, a deleted agent's key, an expired key, and
+// an MCP OAuth access token; then every MCP tool against the same callers. What each may get is the door's rule, not
+// the route's business: OPEN_DOORS (route-table.ts) are the only routes nobody may reach without a credential; the admin
+// gate is 404 to everyone else; AGENT_ONLY_DOORS refuse a person (the agent-key sentence, or /agents/me's 404); a people-only route
+// (agents: false) is 403 to a live key; a suspended key is 403 and a revoked, deleted or expired key 401 everywhere a
+// credential is read; an OAuth token is no key anywhere but /mcp, where it reaches exactly what its agent's key reaches.
+// Why: the X1 matrix (PHASE3-SPEC) was never built; a route that forgot requireActor would answer strangers and nothing
+// walked for it. A new route needs no new row to pass unless it opens a door: then it fails until OPEN_DOORS names it.
+// How to tell it works: `npm test -w apps/api -- core/route-table`; "the matrix itself fails" adds a route that forgot
+// its guard and sees exactly that route reported.
+// What makes it stale: a new kind of credential (add a caller), a second admin prefix, an agent door besides /mcp and
+// /agents/me. Ids are the zero UUID, so a route reaches its 404 or 400 after the door; no data is changed.
+describe("the caller matrix: every route and MCP tool against every kind of key and session (beta checklist item 5)", () => {
+  const ZERO = "00000000-0000-4000-8000-000000000000";
+  const ORIGIN = "https://commons.test";
+  type Res = { status: number; error?: string };
+  type Caller = (method: string, url: string) => Promise<Res>;
+  let m: ReturnType<typeof buildApp>;
+  let callers: Record<string, Caller>;
+  let bearers: Record<"key" | "oauth" | "suspended" | "revoked" | "deleted" | "expired", string>;
+  let sid = "";
+
+  const send = async (method: string, url: string, headers: Record<string, string>, a = () => m): Promise<Res> => {
+    const res = await a().inject({ method: method as "POST", url, headers, ...(method === "GET" || method === "OPTIONS" ? {} : { payload: {} }) });
+    let error: string | undefined;
+    try { error = (res.json() as { error?: string }).error; } catch { /* not JSON */ }
+    return { status: res.statusCode, ...(error !== undefined ? { error: String(error) } : {}) };
+  };
+  const urlOf = (r: { url: string }) => r.url.replace(/:([A-Za-z]+)/g, ZERO);
+
+  beforeAll(async () => {
+    m = buildApp({
+      db, publicOrigin: ORIGIN, badKeyLimiter: new LoginLimiter(100_000), joinLimiter: new LoginLimiter(100_000),
+      agentLimits: new AgentLimits({ table: { callsPerAgentPerMin: 1_000_000 } }),
+      mcpOAuth: { sweepMs: 0, registrationLimiter: new LoginLimiter(100_000) },
+    });
+    m.get("/api/v1/zz-forgot-its-guard", async () => ({ ok: true })); // used only by "the matrix itself fails"
+    await m.ready();
+    const owner = await person(m, "Matrix Owner");
+    sid = owner.sid;
+    const agent = async (name: string) => {
+      const r = await owner.req("POST", "agents", { name });
+      expect(r.statusCode, r.body).toBe(201);
+      return r.json() as CreatedAgentKey;
+    };
+    const live = await agent("Matrix Live");
+    const rev = await agent("Matrix Revoked");
+    expect((await owner.req("DELETE", `agents/${rev.agent.id}/key`)).statusCode).toBeLessThan(300);
+    const del = await agent("Matrix Deleted");
+    expect((await owner.req("DELETE", `agents/${del.agent.id}`)).statusCode).toBe(204);
+    const exp = await agent("Matrix Expired");
+    await db.update(agents).set({ keyExpiresAt: new Date(Date.now() - 60_000) }).where(eq(agents.id, exp.agent.id));
+    // Last: an owner with a suspended agent can't make another (agents/service.ts HAS_SUSPENDED).
+    const sus = await agent("Matrix Suspended");
+    await db.update(agents).set({ status: "suspended" }).where(eq(agents.id, sus.agent.id));
+    // An OAuth access token for the live agent (the consent flow as oauth/oauth.test.ts walks it).
+    const cb = "https://client.example/cb";
+    const cid = (await m.inject({ method: "POST", url: "/api/v1/oauth/register", payload: { client_name: "Matrix", redirect_uris: [cb] } })).json().client_id as string;
+    const verifier = randomBytes(32).toString("base64url");
+    const params = {
+      response_type: "code", client_id: cid, redirect_uri: cb, code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256", state: "s", resource: `${ORIGIN}/mcp`,
+    };
+    const consent = await owner.req("POST", CONSENT_PATH, { ...params, decision: "approve", agentId: live.agent.id });
+    expect(consent.statusCode, consent.body).toBe(200);
+    const code = new URL(consent.json().redirect).searchParams.get("code")!;
+    const tok = await m.inject({
+      method: "POST", url: "/api/v1/oauth/token", headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: cid, redirect_uri: cb, resource: `${ORIGIN}/mcp` }).toString(),
+    });
+    expect(tok.statusCode, tok.body).toBe(200);
+    bearers = { key: live.key, oauth: tok.json().access_token, suspended: sus.key, revoked: rev.key, deleted: del.key, expired: exp.key };
+    callers = {
+      nobody: (mt, u) => send(mt, u, { "x-commons": "1" }),
+      person: (mt, u) => send(mt, u, { "x-commons": "1", cookie: `${SESSION_COOKIE}=${sid}` }),
+      ...Object.fromEntries(Object.entries(bearers).map(([k, b]) => [k, (mt: string, u: string) => send(mt, u, { authorization: `Bearer ${b}` })])),
+    };
+  }, 120_000);
+  afterAll(async () => { await m?.close(); });
+
+  /** What is wrong with one route's answers to every caller, as sentences (empty = nothing). */
+  async function walkRoute(r: RouteRecord, who: Record<string, Caller>): Promise<string[]> {
+    const k = routeKey(r);
+    const url = urlOf(r);
+    const problems: string[] = [];
+    const want = (caller: string, got: Res, ok: boolean, rule: string) => {
+      if (!ok) problems.push(`${k} as ${caller}: ${got.status} ${got.error ?? ""}; ${rule}`);
+    };
+    const admin = r.url.startsWith(ADMIN_PREFIX);
+    const agentOnly = AGENT_ONLY_DOORS.includes(k);
+    const noRead = NO_CREDENTIAL_READ.includes(k);
+    // Session-ending routes get a session of their own, so the walk's person stays signed in.
+    const personOf: Caller = ["POST /api/v1/auth/logout", "POST /api/v1/auth/logout-all"].includes(k)
+      ? async (mt, u) => send(mt, u, { "x-commons": "1", cookie: `${SESSION_COOKIE}=${(await person(m)).sid}` })
+      : who.person;
+
+    const nobody = await who.nobody(r.method, url);
+    if (k in OPEN_DOORS) want("nobody", nobody, nobody.status !== 401, "an open door");
+    else if (admin) want("nobody", nobody, nobody.status === 404 && nobody.error === "Not found", "the admin gate's 404");
+    else if (agentOnly) want("nobody", nobody, nobody.status === 401 && [NO_AGENT_KEY, NEEDS_AGENT_KEY].includes(nobody.error ?? ""), "the agent-key sentence");
+    else want("nobody", nobody, nobody.status === 401, "401: add it to OPEN_DOORS (route-table.ts) with why, or give it requireActor");
+
+    const p = await personOf(r.method, url);
+    if (admin) want("person", p, p.status === 404 && p.error === "Not found", "the admin gate's 404");
+    else if (agentOnly) want("person", p, p.status >= 400 && p.status < 500, "refused: only an agent's credential opens it");
+    else want("person", p, p.status !== 401, "a person's session gets past the door");
+
+    if (noRead) return problems;
+    const key = await who.key(r.method, url);
+    if (!r.agents) want("key", key, key.status === 403 && key.error === NOT_FOR_AGENTS, "a people-only route");
+    else if (admin) want("key", key, key.status === 404 && key.error === "Not found", "the admin gate's 404");
+    else want("key", key, key.status !== 401 && key.error !== NOT_FOR_AGENTS, "a flagged route lets a live key in");
+    const sus = await who.suspended(r.method, url);
+    want("suspended", sus, sus.status === 403 && sus.error === AGENT_SUSPENDED, "403 Agent suspended");
+    for (const dead of ["revoked", "deleted"] as const) {
+      const d = await who[dead](r.method, url);
+      want(dead, d, d.status === 401 && d.error === INVALID_KEY, "401 Invalid agent key");
+    }
+    const ex = await who.expired(r.method, url);
+    want("expired", ex, ex.status === 401 && (ex.error ?? "").startsWith("This agent key expired at "), "401 with the expiry");
+    const oa = await who.oauth(r.method, url);
+    if (OAUTH_TOKEN_DOORS.includes(k)) want("oauth", oa, oa.status === key.status && oa.error === key.error, "what the agent's key gets");
+    else want("oauth", oa, oa.status === 401 && oa.error === INVALID_KEY, "no key outside /mcp: 401 Invalid agent key");
+    return problems;
+  }
+
+  it("every list names served routes; every route answers every caller as its door says", async () => {
+    const routes = appRoutes(m).filter((r) => r.url !== "/api/v1/zz-forgot-its-guard");
+    const served = new Set(routes.map(routeKey));
+    for (const k of [...Object.keys(OPEN_DOORS), ...NO_CREDENTIAL_READ, ...AGENT_ONLY_DOORS, ...OAUTH_TOKEN_DOORS]) expect(served.has(k), k).toBe(true);
+    for (const k of NO_CREDENTIAL_READ) expect(k in OPEN_DOORS, k).toBe(true);
+    expect(routes.length).toBeGreaterThan(300);
+    const problems: string[] = [];
+    for (const r of routes) problems.push(...await walkRoute(r, callers));
+    expect(problems.join("\n")).toBe("");
+  }, 600_000);
+
+  it("the matrix itself fails on a route that forgot its guard (and names only it)", async () => {
+    const r = appRoutes(m).find((x) => x.url === "/api/v1/zz-forgot-its-guard")!;
+    expect(await walkRoute(r, callers)).toEqual([
+      "GET /api/v1/zz-forgot-its-guard as nobody: 200 ; 401: add it to OPEN_DOORS (route-table.ts) with why, or give it requireActor",
+    ]);
+  });
+
+  it("every MCP tool: nobody, a person's cookie, a suspended, revoked, deleted or expired key are refused at the door; an OAuth token gets what its agent's key gets", async () => {
+    const call = async (name: string, headers: Record<string, string>) => {
+      const res = await m.inject({
+        method: "POST", url: "/mcp",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+        payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
+      });
+      if (res.statusCode !== 200) return { status: res.statusCode, text: (res.json() as { error?: string }).error ?? res.body };
+      const result = res.json().result as { isError?: boolean; content: { text: string }[] };
+      // Ids and the wait's sealed cursor differ call to call; everything else must match.
+      const text = result.content.map((c) => c.text).join("").replace(/"cursor":"[^"]*"/g, '"cursor":"C"');
+      return { status: 200, text: `${result.isError === true}:${text}` };
+    };
+    const problems: string[] = [];
+    for (const tool of MCP_TOOLS) {
+      const refused: [string, Record<string, string>, number][] = [
+        ["nobody", {}, 401], ["person", { "x-commons": "1", cookie: `${SESSION_COOKIE}=${sid}` }, 401],
+        ["suspended", { authorization: `Bearer ${bearers.suspended}` }, 403],
+        ["revoked", { authorization: `Bearer ${bearers.revoked}` }, 401], ["deleted", { authorization: `Bearer ${bearers.deleted}` }, 401],
+        ["expired", { authorization: `Bearer ${bearers.expired}` }, 401],
+      ];
+      for (const [who, headers, status] of refused) {
+        const got = await call(tool, headers);
+        if (got.status !== status) problems.push(`${tool} as ${who}: ${got.status} ${got.text.slice(0, 80)}`);
+      }
+      const byKey = await call(tool, { authorization: `Bearer ${bearers.key}` });
+      const byToken = await call(tool, { authorization: `Bearer ${bearers.oauth}` });
+      if (byKey.status !== 200) problems.push(`${tool} with a live key: ${byKey.status} ${byKey.text.slice(0, 80)}`);
+      if (byToken.text !== byKey.text || byToken.status !== byKey.status) problems.push(`${tool}: the OAuth token got ${byToken.text.slice(0, 80)}; the key got ${byKey.text.slice(0, 80)}`);
+    }
+    expect(problems.join("\n")).toBe("");
+    expect(MCP_TOOLS.length).toBeGreaterThan(80);
+  }, 600_000);
 });

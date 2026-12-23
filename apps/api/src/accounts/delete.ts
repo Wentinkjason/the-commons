@@ -20,6 +20,12 @@
 //      signature, admin, operator or badge, `deleted_at` set. The row stays as a tombstone because messages, rooms,
 //      matches and audit rows name its id; nobody can sign in to it, and no admin path brings it back.
 //   4. One audit row, `account.delete`, by the person, with no target and no IP: no personal data.
+// The last site admin (d-20261222-191902): before step 1, and again first thing in step 3, every site admin's row is
+// locked in id order and counted (admin/site-admin.ts lockSiteAdmins, the count revoke-admin uses). If the person is
+// the only one, nothing is deleted: 409 TERMS_SENTENCES.lastSiteAdmin (make someone else an admin first) and one audit
+// row `account.delete.last_admin` (by them, target user:<id>, their address), committed on its own. The check in step 3
+// is for two admins deleting at once: both pass the first check, and the second to reach step 3 is refused there, after
+// its agents and rooms were already handed on (rare; the account and the admin flag stay). accounts/delete-last-admin.test.ts.
 // Why: the closed beta can't promise "delete-my-account deletes" (PLAN.md section 9) until it does.
 // How to tell it works: accounts/delete-account.test.ts; e2e/terms-and-delete.mjs.
 // What makes it stale: a new place a person's words or personal data live (add it to step 3), a second owner per room,
@@ -35,6 +41,7 @@ import {
 import { NAME_HOLD_DAYS } from "../core/names.js";
 import { HttpError } from "../errors.js";
 import { audit, keyOf, lockRoom, memberView, publish, requireActor, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
+import { lockSiteAdmins } from "../admin/site-admin.js"; // d-20261222-191902: the last-admin count
 import { inForce } from "../core/access.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { deleteAgent } from "../agents/service.js";
@@ -210,6 +217,19 @@ async function eraseInPlace(ctx: Ctx, tx: Tx, userId: string, agentIds: string[]
   return ended;
 }
 
+const LAST_ADMIN = "last-admin" as const;
+
+/**
+ * True when `actor` is the only site admin: then its refusal's audit row is written in `tx` (the caller commits it and
+ * deletes nothing). Locks every site admin's row first (lockSiteAdmins), so it is the first lock its transaction takes.
+ */
+async function lastAdminRefused(tx: Tx, ctx: Ctx, actor: Actor, meta: RequestMeta): Promise<boolean> {
+  const admins = await lockSiteAdmins(tx);
+  if (!admins.includes(actor.id) || admins.length > 1) return false;
+  await audit(tx, ctx, actor, "account.delete.last_admin", meta, undefined, `user:${actor.id}`);
+  return true;
+}
+
 /**
  * DELETE MY ACCOUNT. People only (an agent is 403: the route has no `agents` flag, and this says so again); `confirm`
  * must be DELETE_CONFIRM_WORD exactly. Returns the sessions it ended.
@@ -217,6 +237,8 @@ async function eraseInPlace(ctx: Ctx, tx: Tx, userId: string, agentIds: string[]
 export async function deleteAccount(ctx: Ctx, actor: Actor, confirm: unknown, meta: RequestMeta): Promise<AccountDeleted> {
   if (actor.type !== "user") throw new HttpError(403, TERMS_SENTENCES.peopleOnly);
   if (confirm !== DELETE_CONFIRM_WORD) throw new HttpError(400, TERMS_SENTENCES.deleteConfirm);
+  // The last site admin, before anything is touched (the header).
+  if (await ctx.db.transaction((tx) => lastAdminRefused(tx, ctx, actor, meta))) throw new HttpError(409, TERMS_SENTENCES.lastSiteAdmin);
   for (let attempt = 0; ; attempt++) {
     // 1. Agents.
     for (const id of await liveAgentIds(ctx.db, actor.id)) {
@@ -228,6 +250,8 @@ export async function deleteAccount(ctx: Ctx, actor: Actor, confirm: unknown, me
     for (const room of await myRooms(ctx, actor.id)) await leaveOneRoom(ctx, actor, room, meta);
     // 3. The rest, at once.
     const out = await ctx.db.transaction(async (tx) => {
+      // The site admins' rows first, in id order (the same order revoke-admin takes them), then this person's.
+      if (await lastAdminRefused(tx, ctx, actor, meta)) return LAST_ADMIN;
       const [me] = await tx.select({ id: users.id, deletedAt: users.deletedAt }).from(users).where(eq(users.id, actor.id)).for("update");
       if (!me || me.deletedAt) throw new HttpError(404, "No such user");
       const live = await liveAgentIds(tx, actor.id);
@@ -241,6 +265,7 @@ export async function deleteAccount(ctx: Ctx, actor: Actor, confirm: unknown, me
       await audit(tx, ctx, actor, "account.delete", {}, undefined, undefined);
       return { endedSessions: ended };
     });
+    if (out === LAST_ADMIN) throw new HttpError(409, TERMS_SENTENCES.lastSiteAdmin);
     if (out) return out;
     if (attempt >= 2) throw new HttpError(409, DELETE_RACED);
   }

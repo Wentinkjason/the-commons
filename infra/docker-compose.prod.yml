@@ -33,11 +33,44 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Memory (beta checklist item 9, 2026-12-23; the box is 2 vCPUs and 4 GB): a ceiling on each container (mem_limit on
+# each service below) so a runaway API can't take Postgres's memory, and the kernel's OOM killer picks inside the
+# container that overran instead of anywhere on the box. postgres 1.5 GB (shared_buffers 512 MB, see its command), api
+# 1.5 GB (Node's heap capped at 1 GB; the rest is buffers: four parallel 8 MiB model uploads measured +451 MB RSS,
+# models/memory.measure.test.ts), caddy 256 MB. 3.25 GB in all leaves about 750 MB for the kernel, Docker, sshd and
+# backup.sh's host side (age, restic). No CPU caps: with two cores a cap would leave one idle while a service waits;
+# Docker shares them fairly by default. `dc run --rm api ...` (db:migrate, the CLIs) runs under the api's ceiling too:
+# drizzle-kit and the CLIs need far less. Image builds on the box (npm ci, tsc, vite) run OUTSIDE these limits and can
+# want 1-2 GB on top: a 2 GB swap file covers that (docs/DEPLOY.md, "Memory and timeouts").
+# How to tell it works: `docker stats --no-stream` shows each LIMIT; `docker inspect -f '{{.State.OOMKilled}}' <name>`
+# says whether a ceiling was hit. What makes it stale: a bigger box (raise all three in proportion), or files and models
+# on with heavy use (watch the api's memory on /admin/numbers).
+
 services:
   postgres:
     image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 # pinned within 16 (docs/DEPLOY.md "Pinned images")
     restart: unless-stopped
     logging: *logging
+    mem_limit: 1536m
+    # /dev/shm: Docker's default 64 MB is too small for Postgres's parallel query workers (they share memory there).
+    shm_size: 256m
+    # Settings for the 1.5 GB ceiling (beta checklist item 9): shared_buffers 512 MB (a third of it; the OS page cache
+    # holds more), work_mem 8 MB a sort or hash (the API's 10 connections at once stay well under 200 MB),
+    # maintenance_work_mem 128 MB (index builds in migrations, vacuum), max_connections 50 (the API's 10, a migration,
+    # backup.sh's pg_dump and psql, with room). No server-wide statement or idle timeout here, on purpose: the API sets
+    # its own on its connections (apps/api/src/db/pool.ts), so a migration or the nightly pg_dump is never cut off.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - max_connections=50
     environment:
       POSTGRES_USER: commons
       POSTGRES_DB: commons
@@ -61,11 +94,18 @@ services:
     # a second, finishes the audit summaries' flush and closes the database, and gives up at 20 s by itself
     # (apps/api/src/shutdown.ts FORCE_EXIT_MS), so 25 s means SIGKILL never cuts a flush short.
     stop_grace_period: 25s
+    mem_limit: 1536m # beta checklist item 9 (the memory note under x-logging)
     # Do not write process core dumps; the optional OpenRouter pilot holds a user key only in memory.
     ulimits:
       core: 0
     environment:
       NODE_ENV: production # Secure cookies; logs on
+      # Beta checklist item 9: the JS heap stops at 1 GB, under the container's 1.5 GB, so Node collects harder and
+      # fails with its own "heap out of memory" (a logged restart) before the kernel kills it without a word.
+      NODE_OPTIONS: --max-old-space-size=1024
+      # The API's own Postgres timeouts on its connections only (apps/api/src/db/pool.ts; 0 = off).
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-30000}
+      DB_IDLE_TX_TIMEOUT_MS: ${DB_IDLE_TX_TIMEOUT_MS:-60000}
       PORT: "3000"
       DATABASE_URL: postgres://commons:${POSTGRES_PASSWORD}@postgres:5432/commons
       # Caddy's fixed address below: only its X-Forwarded-For / -Proto are believed (never "1": the API refuses it).
@@ -130,6 +170,7 @@ services:
         COMMONS_VERSION: ${COMMONS_VERSION:-unknown}
     restart: unless-stopped
     logging: *logging
+    mem_limit: 256m # beta checklist item 9: Caddy holds certificates and proxies; it uses well under 100 MB
     environment:
       COMMONS_DOMAIN: ${COMMONS_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in infra/.env (certificate expiry notices go there)}

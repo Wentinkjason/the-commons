@@ -14,6 +14,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { rooms, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { inviteRef } from "../rooms/invites.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -184,7 +185,7 @@ describe("the record (MC section 7)", () => {
     const ban = (await w.o.req("POST", `rooms/${w.roomId}/sanctions`, act("ban", w.a.id))).json() as Sanction;
     const entries = (await w.o.req("GET", `rooms/${w.roomId}/audit?kind=moderation`)).json().entries as AuditEntry[];
     expect(entries.map((e) => [e.action, e.target, e.actor.id])).toEqual([
-      ["invite.revoke", `invite:${code}`, w.o.id],
+      ["invite.revoke", inviteRef(code), w.o.id],
       ["room.sanction.ban", `sanction:${ban.id}`, w.o.id],
       ["member.return", `user:${w.a.id}`, w.a.id],
       ["room.sanction.suspend", `sanction:${susp.id}`, w.m.id],

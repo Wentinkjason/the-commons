@@ -42,3 +42,18 @@ describe("review card #14 in Arena.css", () => {
     expect(arena).toContain(".arena-sr .hexmap .token.target .token-ring { animation: none; }");
   });
 });
+
+// 2026-12-23 (the pace, rounds 3 and 4): the acting bar is fixed to the window's bottom while a round plays (SKIP never
+// moves under a finger, never under the sticky tools row), and the pane has room under its last control for it (a 390 x
+// 560 window: END THE ARENA sat behind the bar at the pane's bottom and couldn't be pressed until the round ended).
+describe("the pace's bar in Arena.css", () => {
+  it("fixed at the window's bottom; the playing pane padded under it by more than the bar's height", () => {
+    const bar = decls(arena, ".arena-acting");
+    expect(bar).toContain("position: fixed");
+    expect(bar.some((d) => d.startsWith("bottom:"))).toBe(true);
+    const pad = decls(arena, '.arena-pane-body[data-round="playing"]').find((d) => d.startsWith("padding-bottom:"));
+    expect(pad).toBeDefined();
+    const px = Number(/([0-9]+)px/.exec(pad!)?.[1] ?? 0);
+    expect(px).toBeGreaterThan(44 + 12 + 8); // SKIP's 44 px, the bar's padding and border, its 12 px off the bottom
+  });
+});

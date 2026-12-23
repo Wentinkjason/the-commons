@@ -59,7 +59,8 @@ export type AnimEvent = Kept & (
   | { kind: "shot"; n: number; unit: number; target: number; outcome: AnimOutcome; amount: number; hp: number; look: Look; blocked?: true }
   /** A heal (an area heal's: `look.style` "healring", a glow on each unit; the area entry drew the ring). */
   | { kind: "heal"; n: number; unit: number; target: number; amount: number; hp: number; look: Look }
-  | { kind: "down"; n: number; unit: number }
+  /** `crumble` (round 2, 2026-12-23): a summon falling apart (its time up, or its caster down), never a blow's kill. */
+  | { kind: "down"; n: number; unit: number; crumble?: true; hp?: number }
   /** An ability that rolls nothing (Raise Shield, Vanish, Dash, Blink): its look on its unit. */
   | { kind: "status"; n: number; unit: number; look: Look }
   /** An ability on a target that rolls nothing (Mark Target), or an action this board doesn't know: a look there. */
@@ -77,6 +78,11 @@ export type AnimEvent = Kept & (
   // through a gold ring (lying there, down, until it plays).
   /** 2026-12-17: a boss fight's beat (boss-anim.ts). `unit` -1 before the boss stands. */
   | StageEvent
+  /**
+   * 2026-12-23 (arena-pace.ts withTurnBeats): a pause before another unit's turn, that unit marked as the one acting. It
+   * draws nothing of its own (no effect, no move): the board rings `unit` and names it while it holds.
+   */
+  | { kind: "turn"; n: number; unit: number }
 );
 
 /** Ms a walk takes a hex, and each other event's length; the impact's moment in a swing or a shot (0..1). */
@@ -85,6 +91,7 @@ export const DURATION: Readonly<Record<Exclude<AnimEvent["kind"], "walk">, numbe
   melee: 560, shot: 760, heal: 900, down: 620, area: 1000, hit: 620, status: 800, swap: 420, blink: 460,
   raise: 560, // Scout (12/9): about a swing's length, so it never holds up the next move
   stage: 900, // 2026-12-17: each beat its own (boss-anim.ts STAGE_MS); this is the fallback
+  turn: 480, // 2026-12-23 (arena-pace.ts): the pause between units' turns, long enough to see whose turn it is
 });
 /** A splash (an area's blow on each unit it caught, after the area itself) and a heal of an area's run: short. */
 const SHORT_MS = 340;
@@ -349,7 +356,16 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
         out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.unit, at: { ...e.at }, look: { style: "raise", colour } });
         if (at[e.unit]) at[e.unit].out = false;
       }
-    } else if (e.t === "down") { out.push({ kind: "down", n: e.n, unit: e.unit }); if (at[e.unit]) at[e.unit].down = true; }
+    } else if (e.t === "down") {
+      // A crumble sets HP to 0 with no blow: `hp` is what it had (its last roll's, else its full), drawn until it crumbles.
+      let hp: number | undefined;
+      if (e.crumble) {
+        for (const x of log) if (x.n < e.n && (x.t === "attack" || x.t === "heal") && x.target === e.unit) hp = x.hp;
+        hp ??= units[e.unit] ? ((units[e.unit] as { maxHp?: number }).maxHp ?? statsOf(units[e.unit].kind)?.hp) : undefined;
+      }
+      out.push({ kind: "down", n: e.n, unit: e.unit, ...(e.crumble ? { crumble: true as const } : {}), ...(hp !== undefined ? { hp } : {}) });
+      if (at[e.unit]) at[e.unit].down = true;
+    }
     else if (e.t === "out") { if (at[e.unit]) at[e.unit].out = true; }
     else if (e.t === "end") {
       // The game-ending blow: the last attack (or hit) before the end, with its area and its other splashes, and the
@@ -389,6 +405,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
 export function durationOf(e: AnimEvent, reduced: boolean): number {
   if (e.kind === "walk" && e.snap) return 0; // no walk drawn: it is where the server says at once
   if (e.kind === "stage" && !STAGE_MS[e.beat]) return 0; // 2026-12-17: a boss's `say` is words only (the DOM banner)
+  if (e.kind === "turn" && reduced) return 0; // 2026-12-23: no pause under reduced motion
   if (reduced) return REDUCED_MS;
   if (e.kind === "stage") return STAGE_MS[e.beat];
   if (e.kind === "walk") {
@@ -429,8 +446,11 @@ export function finaleFor(prev: { id: string; status: string } | undefined, next
 export interface AnimNow { event: AnimEvent; t: number }
 
 export interface AnimQueue {
-  /** New events (oldest first) at time `now`; past the backlog the oldest are dropped. */
-  push(events: readonly AnimEvent[], now: number): void;
+  /**
+   * New events (oldest first) at time `now`; past the backlog the oldest are dropped. `allowance`: this push's backlog
+   * (2026-12-23: a live round's is arena-pace.ts ROUND_BACKLOG_MS); else the queue's own (MAX_BACKLOG_MS).
+   */
+  push(events: readonly AnimEvent[], now: number, allowance?: number): void;
   /** The event playing at `now` and how far in (0..1), advancing past those that finished; undefined when idle. */
   step(now: number): AnimNow | undefined;
   /** The events still to play after the current one. */
@@ -448,6 +468,15 @@ export interface AnimQueue {
   backlog(now: number): number;
   /** Push the current event's start `ms` later (a pause for a picture: what was playing goes on from where it stood). */
   delay(ms: number): void;
+  /**
+   * 2026-12-23 (the owner's pacing report, arena-pace.ts): the speed (1 normal, 0.5 twice as fast; never under reduced
+   * motion, which is REDUCED_MS a beat), how long an event plays at it, how long from `now` until `e` starts (undefined:
+   * not queued), and the backlog cut to `ms` now (a tab shown again: the oldest dropped, never the game-ending blow).
+   */
+  setSpeed(k: number): void;
+  lengthOf(e: AnimEvent): number;
+  startsIn(e: AnimEvent, now: number): number | undefined;
+  trimTo(now: number, ms: number): void;
 }
 
 export function createAnimQueue(opts: { reduced?: boolean; maxBacklogMs?: number } = {}): AnimQueue {
@@ -457,19 +486,21 @@ export function createAnimQueue(opts: { reduced?: boolean; maxBacklogMs?: number
   /** When the head of the queue started (undefined: it starts at the next step). */
   let start: number | undefined;
   let dropped = 0;
+  let speed = 1;
+  const len = (e: AnimEvent) => (reduced ? durationOf(e, true) : durationOf(e, false) * speed);
 
   const remaining = (now: number) => {
     let ms = 0;
     queue.forEach((e, i) => {
-      const d = durationOf(e, reduced);
+      const d = len(e);
       ms += i === 0 && start !== undefined ? Math.max(0, d - (now - start)) : d;
     });
     return ms;
   };
 
   /** Past the backlog: the oldest events that aren't `keep` go first (never the game-ending blow, never the newest). */
-  function trim(now: number) {
-    while (queue.length > 1 && remaining(now) > maxBacklog) {
+  function trim(now: number, limit: number = maxBacklog) {
+    while (queue.length > 1 && remaining(now) > limit) {
       const i = queue.findIndex((e, k) => !e.keep && k < queue.length - 1);
       if (i < 0) break;
       queue.splice(i, 1);
@@ -479,24 +510,24 @@ export function createAnimQueue(opts: { reduced?: boolean; maxBacklogMs?: number
   }
 
   return {
-    push(events, now) {
+    push(events, now, allowance) {
       if (!events.length) return;
       const last = queue.length ? queue[queue.length - 1].n : -Infinity;
       for (const e of events) if (e.n > last) queue.push(e); // never twice, never out of order
       if (start === undefined && queue.length) start = now;
-      trim(now);
+      trim(now, allowance ?? maxBacklog);
     },
     step(now) {
       if (!queue.length) { start = undefined; return undefined; }
       if (start === undefined) start = now;
       // Finished ones give way to the next, which starts where they ended (so a late frame catches up, never drifts).
-      while (queue.length && now - start >= durationOf(queue[0], reduced)) {
-        start += durationOf(queue[0], reduced);
+      while (queue.length && now - start >= len(queue[0])) {
+        start += len(queue[0]);
         queue.shift();
       }
       if (!queue.length) { start = undefined; return undefined; }
-      const d = durationOf(queue[0], reduced);
-      return { event: queue[0], t: Math.max(0, Math.min(1, (now - start) / d)) };
+      const d = len(queue[0]);
+      return { event: queue[0], t: d > 0 ? Math.max(0, Math.min(1, (now - start) / d)) : 1 };
     },
     waiting: () => queue.slice(1),
     pending: () => queue.slice(),
@@ -507,6 +538,16 @@ export function createAnimQueue(opts: { reduced?: boolean; maxBacklogMs?: number
     skipped: () => dropped,
     backlog: (now) => remaining(now),
     delay(ms) { if (start !== undefined && ms > 0) start += ms; },
+    setSpeed(k) { if (k > 0 && Number.isFinite(k)) speed = k; },
+    lengthOf: len,
+    startsIn(e, now) {
+      const i = queue.indexOf(e);
+      if (i < 0) return undefined;
+      let ms = start !== undefined ? start - now : 0;
+      for (let k = 0; k < i; k++) ms += len(queue[k]);
+      return Math.max(0, ms);
+    },
+    trimTo(now, ms) { trim(now, ms); },
   };
 }
 
@@ -547,7 +588,7 @@ export function drawnState(
     else if (e.kind === "blink") { u.q = e.from.q; u.r = e.from.r; }
     else if (e.kind === "melee" || e.kind === "shot") u.hp = e.hp + e.amount;
     else if (e.kind === "heal") u.hp = e.hp - e.amount;
-    else if (e.kind === "down") u.down = false;
+    else if (e.kind === "down") { u.down = false; if (e.crumble) { u.out = false; if (e.hp !== undefined) u.hp = e.hp; } } // a crumbled summon is drawn gone after, at its HP before
     else if (e.kind === "raise" && e !== now?.event) {
       // Still to rise: a summon not drawn yet; a resurrected hero still lying down (rising now: drawn, arena3d lifts it).
       if (e.rise) { u.down = true; u.hp = 0; } else u.out = true;
@@ -647,6 +688,8 @@ const dim = (c: number, k: number) => {
 export const HEAL_COLOURS = [0x9dffb0, 0xf3e9d2, 0x7bd389] as const;
 export const MISS_COLOUR = 0xb9bdd6;
 export const DUST_COLOUR = 0x8a7f72;
+/** A crumble's bone dust (round 2, 2026-12-23). */
+export const BONE_COLOUR = 0xe8e2cf;
 /** A raise's smoke (2026-12-09): a pale ash grey, chunky pixels. */
 export const SMOKE_COLOUR = 0x9a93a8;
 const HIT_COLOUR = 0xffd27a;
@@ -662,8 +705,8 @@ const GRAVITY = 70;
 export interface EffectPlaces { from: P3; to: P3; floorTo: P3; floorFrom: P3; hex: number; colour: number; floorAt?: P3; targets?: P3[] }
 
 /** The style an event is drawn with. */
-export function styleOf(e: AnimEvent): LookStyle | "down" | "walk" | "swap" | "blink" | "stage" {
-  if (e.kind === "walk" || e.kind === "down" || e.kind === "swap" || e.kind === "blink" || e.kind === "stage") return e.kind;
+export function styleOf(e: AnimEvent): LookStyle | "down" | "walk" | "swap" | "blink" | "stage" | "turn" {
+  if (e.kind === "walk" || e.kind === "down" || e.kind === "swap" || e.kind === "blink" || e.kind === "stage" || e.kind === "turn") return e.kind;
   return e.look.style;
 }
 
@@ -1023,6 +1066,10 @@ export function effectVoxels(e: AnimEvent, t: number, p: EffectPlaces): Voxel[] 
   } else if (e.kind === "walk" && e.how === "dash") {
     // A dash's sprint: dust kicked up behind.
     debris(p.floorFrom, p.floorFrom[1], t, 10, 10, DUST_COLOUR, 0.5, 170);
+  } else if (e.kind === "down" && e.crumble) {
+    // Round 2: a crumble: pale bone dust puffing up and out as the bones sink, never the fall's dark dust.
+    debris([p.floorTo[0], p.floorTo[1] + 6 * (1 - t), p.floorTo[2]], p.floorTo[1], t, 30, 14, BONE_COLOUR, 0.7, 141);
+    shell([p.floorTo[0], p.floorTo[1] + 4, p.floorTo[2]], t, 18, 6, 0xd8d0c0, 0.7, 142);
   } else if (e.kind === "down") {
     if (t > 0.45) debris([p.floorTo[0], p.floorTo[1] + 1, p.floorTo[2]], p.floorTo[1], (t - 0.45) / 0.55, 18, 16, DUST_COLOUR, 0.6, 140);
   }

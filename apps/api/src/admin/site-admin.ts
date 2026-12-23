@@ -35,6 +35,16 @@ export type SiteAdminResult =
   | { result: "unknown" }
   | { result: "made" | "already" | "taken" | "not" | "last"; id: string; name: string; adminsLeft?: number };
 
+/**
+ * Every site admin's id, each row locked FOR UPDATE in id order: the count the last-admin rules read (revoke here, and
+ * DELETE MY ACCOUNT, accounts/delete.ts). Locking the whole set before counting is what stops two at once each seeing
+ * the other still there; one order everywhere keeps two of them from waiting on each other.
+ */
+export async function lockSiteAdmins(tx: Tx): Promise<string[]> {
+  const rows = await tx.select({ id: users.id }).from(users).where(eq(users.isSiteAdmin, true)).orderBy(asc(users.id)).for("update");
+  return rows.map((r) => r.id);
+}
+
 /** Find the person by email (folded like login). */
 async function find(db: Db | Tx, email: string) {
   const [u] = await db
@@ -70,7 +80,7 @@ export async function revokeSiteAdmin(db: Db, email: string, opts: { allowLast?:
   if (!u) return { result: "unknown" };
   return db.transaction(async (tx) => {
     // Every site admin's row, locked in id order before counting (the aggregate is what the rule protects).
-    const admins = await tx.select({ id: users.id }).from(users).where(eq(users.isSiteAdmin, true)).orderBy(asc(users.id)).for("update");
+    const admins = (await lockSiteAdmins(tx)).map((id) => ({ id }));
     if (!admins.some((a) => a.id === u.id)) return { result: "not" as const, id: u.id, name: u.name };
     if (admins.length <= 1 && !opts.allowLast) return { result: "last" as const, id: u.id, name: u.name };
     await tx.update(users).set({ isSiteAdmin: false }).where(eq(users.id, u.id));

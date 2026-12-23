@@ -15,6 +15,7 @@ import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
 import { schema } from "./db/index.js";
+import { apiPoolOptions } from "./db/pool.js";
 import { closeOnSignals } from "./shutdown.js";
 import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
@@ -31,12 +32,16 @@ if (!url) {
 // Outside review 2026-12-02, H3: the pool is set here, not left to postgres-js defaults (10, idle connections kept for
 // good, 30 s to connect). DB_POOL_MAX raises it; a value that is not a whole number above 0 stops the server rather than
 // guess. Idle connections go after 20 s; a connect that takes 10 s fails rather than queueing every request behind it.
-const poolMax = Number(process.env.DB_POOL_MAX ?? 10);
-if (!Number.isInteger(poolMax) || poolMax < 1) {
-  console.error("DB_POOL_MAX must be a whole number above 0");
+// Beta checklist item 9 (2026-12-23): the API's connections also carry a 30 s statement timeout and a 60 s idle-in-
+// transaction timeout (DB_STATEMENT_TIMEOUT_MS, DB_IDLE_TX_TIMEOUT_MS; db/pool.ts says why only these connections).
+let poolOptions: ReturnType<typeof apiPoolOptions>;
+try {
+  poolOptions = apiPoolOptions(process.env);
+} catch (err) {
+  console.error((err as Error).message);
   process.exit(1);
 }
-const client = postgres(url, { max: poolMax, idle_timeout: 20, connect_timeout: 10 });
+const client = postgres(url, poolOptions);
 const db = drizzle(client, { schema });
 
 // Closed beta gate (2026-12-02): unset SIGNUP_MODE means invite-only here (production); a value that is neither "open"

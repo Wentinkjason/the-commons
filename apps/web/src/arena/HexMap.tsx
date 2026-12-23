@@ -9,13 +9,18 @@
 // Changed 2026-12-05 (the board in 3D, arena/ArenaBoard.tsx): this map is FLAT, unchanged, and also the 3D board's
 // visually hidden twin for the keyboard and screen readers; there it reports the hex the keyboard is on (onFocusHex) so
 // the 3D board can ring it. Without that prop nothing here differs from before.
-// What makes it stale: a second map (the map comes from the view), animation, fog of war, sprites a player draws.
+// 2026-12-23 (the owner: "everything in the arena teleports to the new position"): FLAT plays a round too. Given
+// `drawn` (arena-anim.ts drawnState of the shared queue, arena-pace.ts), each token stands where the round has got to,
+// a walker slides hex to hex, a swing lunges at its target, a shot or a spell flies to it, the blow's number (or MISS,
+// BLOCKED, +heal) rises off the target, a falling unit fades, and the unit acting wears the NOW ring. Not given (the
+// 3D board's hidden twin, a still board), exactly as before.
+// What makes it stale: a second map (the map comes from the view), fog of war, sprites a player draws.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, SPRITE_SIZE, UNIT_STATS, hexKey, isActive, mapHexes, maxHpOf,
   type ArenaLegal, type ArenaView,
 } from "@commons/shared";
-import { statusLooks } from "./arena-anim";
+import { IMPACT, lunge, statusLooks, type AnimNow, type DrawnState } from "./arena-anim";
 import { HEX_MIN, TILE_FILL, hexCenter, hexCorners, hexSizeFor, mapBox, unitLabel, type PlayerName } from "./arena-model";
 import { BossArt, isBossUnit } from "./BossArt"; // 2026-12-17 (card #8): a boss drawn big, under the units, taking no tap
 import type { HexMapBoss } from "./BossLayer"; // 2026-12-17 (card #8): the boss's marks, ground and props (its only hook here)
@@ -75,9 +80,15 @@ export interface HexMapProps {
   fitHeight?: number;
   /** 2026-12-17: the boss's layers (arena/BossLayer.tsx bossFlat): under the lit moves, over the units, each lit move's look. */
   boss?: HexMapBoss;
+  /** 2026-12-23: while a round plays: where each unit is drawn (drawnState), the event playing, and the unit acting. */
+  drawn?: DrawnState["units"];
+  playing?: AnimNow;
+  acting?: number;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, raiseGold, fitHeight, boss }: HexMapProps) {
+const hexColour = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, "0")}`;
+
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, raiseGold, fitHeight, boss, drawn, playing, acting }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -96,7 +107,20 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
   const tiles = useMemo(() => mapHexes(map), [map]);
   const lit = new Map((legal?.moves ?? []).map((m) => [hexKey(m), m]));
   const targets = new Set(healing ? legal?.heal ?? [] : legal?.attack ?? []);
-  const now = arena.turn?.unit;
+  const now = drawn && acting !== undefined ? acting : arena.turn?.unit;
+  // 2026-12-23: a unit's drawn place while a round plays (between two hexes on a walk), else its hex.
+  const ev = playing?.event;
+  const t = playing?.t ?? 0;
+  const placeOf = (i: number): { x: number; y: number } => {
+    const u = arena.units[i];
+    const d = drawn?.[i];
+    if (!d) return at(u.q, u.r);
+    if (d.walk) {
+      const a = at(d.walk.from.q, d.walk.from.r), b = at(d.walk.to.q, d.walk.to.r);
+      return { x: a.x + (b.x - a.x) * d.walk.k, y: a.y + (b.y - a.y) * d.walk.k };
+    }
+    return at(d.q, d.r);
+  };
   const looks = arena.units.map((u) => statusLooks(u));
   /** 2026-12-10: the fallen heroes the Warden whose turn it is could resurrect now (legal's targets). */
   const rez = (legal?.abilities.find((a) => a.key === "resurrect")?.targets ?? []).filter((i) => arena.units[i] && !isActive(arena.units[i]));
@@ -173,9 +197,20 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           );
         })}
         {/* The units. */}
-        {arena.units.map((u, i) => {
-          if (!isActive(u)) return null;
-          const c = at(u.q, u.r);
+        {arena.units.map((u0, i) => {
+          const d = drawn?.[i];
+          const falling = !!ev && ev.kind === "down" && ev.unit === i;
+          const crumbling = falling && ev.kind === "down" && !!ev.crumble;
+          if (d ? d.out || (d.down && !falling) : !isActive(u0)) return null;
+          const u = d ? { ...u0, hp: d.hp } : u0;
+          let c = placeOf(i);
+          if (crumbling) c = { x: c.x, y: c.y + size * 0.35 * t }; // round 2: a crumble sinks; a kill only fades
+          // A swing: the attacker lunges a third of a hex at its target and back.
+          if (ev && ev.kind === "melee" && ev.unit === i && ev.target !== i && arena.units[ev.target]) {
+            const to = placeOf(ev.target);
+            const k = 0.35 * lunge(t);
+            c = { x: c.x + (to.x - c.x) * k, y: c.y + (to.y - c.y) * k };
+          }
           const s = size * 1.25;
           const max = maxHpOf(u) ?? u.hp; // 2026-12-11: a party-scaled monster's own max (maxHp)
           const isTarget = targets.has(i);
@@ -184,7 +219,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           return (
             <g
               key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}${flash === i ? " flash" : ""}${raising === i && !raiseStill ? " raising" : ""}`}
-              data-unit={i} data-hex={hexKey(u)}
+              data-unit={i} data-hex={d ? hexKey(d) : hexKey(u)} {...(falling ? { opacity: Math.max(0.15, 1 - t), "data-falling": "" } : {})}
               {...(onInspect ? {
                 onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === "mouse") onInspect(i, e.clientX, e.clientY, "hover"); },
                 onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType === "mouse") onInspect(undefined, e.clientX, e.clientY, "hover"); },
@@ -215,6 +250,39 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           );
         })}
         {boss?.over(at, size)}
+        {/* 2026-12-23: the blow playing (FLAT): a shot's missile on its way, then the number rising off the target. */}
+        {drawn && ev && (ev.kind === "melee" || ev.kind === "shot" || ev.kind === "heal") && arena.units[ev.target] && (() => {
+          const from = placeOf(ev.unit), to = placeOf(ev.target);
+          const impact = ev.kind === "heal" ? 0.35 : IMPACT[ev.kind];
+          const colour = hexColour(ev.look.colour);
+          const words = ev.kind === "heal" ? `+${ev.amount}` : ev.blocked ? "BLOCKED" : ev.outcome === "miss" ? "MISS" : `-${ev.amount}${ev.outcome === "crit" ? "!" : ""}`;
+          const k = Math.min(1, t / impact);
+          const rise = t >= impact ? (t - impact) / (1 - impact) : 0;
+          return (
+            <g aria-hidden="true" className="flat-fx" data-fx={ev.kind}>
+              {ev.kind === "shot" && t < impact && ev.unit !== ev.target && (
+                <circle cx={from.x + (to.x - from.x) * k} cy={from.y + (to.y - from.y) * k - Math.sin(Math.PI * k) * size * 0.4} r={size * 0.16} fill={colour} className="fx-missile" />
+              )}
+              {ev.kind === "heal" && ev.unit !== ev.target && t < impact && (
+                <line x1={from.x} y1={from.y} x2={from.x + (to.x - from.x) * k} y2={from.y + (to.y - from.y) * k} stroke={colour} strokeWidth={3} className="fx-beam" />
+              )}
+              {t >= impact && (
+                <text x={to.x} y={to.y - size * (0.7 + 0.5 * rise)} textAnchor="middle" className={`fx-num ${ev.kind === "heal" ? "heal" : ev.outcome === "miss" || ev.blocked ? "miss" : ev.outcome}`}
+                  opacity={1 - Math.max(0, rise - 0.6) / 0.4} data-fx-num={words}>{words}</text>
+              )}
+            </g>
+          );
+        })()}
+        {/* Round 2: a pet's end in words where it stood: a crumble on schedule never reads as a kill. */}
+        {drawn && ev && ev.kind === "down" && arena.units[ev.unit]?.summon && (() => {
+          const c = placeOf(ev.unit);
+          const words = ev.crumble ? "CRUMBLES" : "DESTROYED";
+          return <text aria-hidden="true" x={c.x} y={c.y - size * (0.7 + 0.4 * t)} textAnchor="middle" className={`fx-num ${ev.crumble ? "crumble" : "kill"}`} data-fx-num={words}>{words}</text>;
+        })()}
+        {drawn && ev && ev.kind === "area" && (() => {
+          const c = at(ev.center.q, ev.center.r);
+          return <circle aria-hidden="true" cx={c.x} cy={c.y} r={size * 1.75 * ev.radius * Math.min(1, t * 1.6) + size * 0.3} className="fx-area" stroke={hexColour(ev.look.colour)} opacity={1 - t} data-fx="area" />;
+        })()}
       </svg>
     </div>
   );

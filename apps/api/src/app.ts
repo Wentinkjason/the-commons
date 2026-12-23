@@ -317,15 +317,32 @@ export const UPGRADE_UNSUPPORTED = "This server doesn't switch protocols here; s
 
 export const PATH_WITHHELD = "[path withheld: it held an agent key]";
 
+/** What the request log shows in place of a room invite code (withholdInviteCode). */
+export const INVITE_CODE_WITHHELD = "[code]";
+const INVITE_CODE_IN_PATH = /(\/invites\/)[^/]+/;
+
 /**
- * The request as logged: the path without its query string (a key or any other secret there never reaches a log), and
- * a placeholder instead of a path that holds a key.
+ * A path as logged, with a room invite code taken out. What: the segment after `/invites/` (GET /invites/:code, POST
+ * /invites/:code/accept and /decline, POST /rooms/:id/invites/:code/revoke, and any mistyped path under /invites/) reads
+ * INVITE_CODE_WITHHELD; /api/v1/admin/invites/:id (a site invite's id, not a secret) and the room's list are left alone.
+ * Why: a room code lets its holder into a private room, and it travels in the path, so it was in the request log in
+ * clear on every preview and accept (beta checklist item 7). Old links keep working: the route is unchanged, only its log
+ * line. How to tell it works: rooms/invite-secrecy.test.ts. What makes it stale: a route with a code in its path that
+ * isn't under /invites/.
+ */
+export function withholdInviteCode(path: string): string {
+  return path.startsWith("/api/v1/admin/") ? path : path.replace(INVITE_CODE_IN_PATH, `$1${INVITE_CODE_WITHHELD}`);
+}
+
+/**
+ * The request as logged: the path without its query string (a key or any other secret there never reaches a log), a
+ * placeholder instead of a path that holds a key, and a room invite code withheld (withholdInviteCode).
  */
 export function logReq(req: FastifyRequest) {
   const path = (req.url ?? "").split("?")[0];
   return {
     method: req.method,
-    url: keysInUrl(path).length ? PATH_WITHHELD : path,
+    url: keysInUrl(path).length ? PATH_WITHHELD : withholdInviteCode(path),
     host: req.host,
     remoteAddress: req.ip,
     remotePort: req.socket?.remotePort,

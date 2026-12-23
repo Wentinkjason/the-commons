@@ -33,6 +33,11 @@
 // bar under the turn strip (arena/BossBar.tsx: HP and its phase pips, its effects in words, its marks, the round of the
 // clock it brought, my MOVE cue), and a USE button first in the action bar when my hero stands on a prop it may use now
 // (legal.use: the engine's label).
+// THE PACE (2026-12-23, the owner: "as soon as I end my turn it's my turn again and everything in the arena teleports
+// to the new position. We need to get that pacing in there"): the other units' turns a write brings (the NPC heroes and
+// the monsters the server played) play out on the board first, one unit at a time, the one acting named over the board
+// with SKIP (or S); my turn (the lit hexes, the action buttons, YOUR TURN) opens when they have played. The view is
+// the server's at once: only the drawing and my buttons wait (arena/arena-pace.ts). Never under REDUCE MOTION.
 // What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useEffect, useRef, useState } from "react";
 import {
@@ -51,13 +56,16 @@ import {
   HERO_CARDS, canEnd, canStart, fillNpcSeats, lastWords, myOptions, myUnit, npcSeats, npcsToSend, pickedMap, seatedHeroes, summaryOf, turnStrip,
   unitLabel, type NpcSeatPick, type PlayerName,
 } from "./arena-model";
-import { finaleFor, readReducedMotion } from "./arena-anim";
-import { browserStore } from "../games/view-pref";
+import { drawnState, finaleFor } from "./arena-anim";
+import { useArenaMotion, useArenaPace } from "./arena-pace"; // 2026-12-23: the round plays before my turn opens
 import { exitFullscreen, fullscreenElement } from "../games/fullscreen";
 import { leaveEndedFullscreen } from "./end-fullscreen";
 import "./Arena.css";
 
-/** The longest the finished arena's board waits for its last blow before the summary (card #23 (4)). */
+/**
+ * The longest the finished arena's board waits for its last blow before the summary (card #23 (4)), counted from when
+ * what was still to play has played (2026-12-23: the last round plays first, at its pace, SKIP to cut it short).
+ */
 export const FINALE_MAX_MS = 4000;
 
 /** A sprite as a small inline SVG (the cards, the unit list). */
@@ -125,8 +133,35 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   const [seen, setSeen] = useState<{ id: string; status: string }>();
   const [finale, setFinale] = useState<string>();
   const paneRef = useRef<HTMLDivElement>(null);
+  // 2026-12-23: REDUCE MOTION (handed to the board) and the pace: each view's events go into the queue as it renders,
+  // so my turn is held from the first frame the view shows.
+  const motion = useArenaMotion();
+  const pace = useArenaPace(view, motion.reduced, view ? myUnit(view, meId) : undefined);
+  // Round 2 (the lead, 2026-12-23): when my turn opens, the board brings my hero and its lit hexes into view (ArenaBoard
+  // `reveal`), unless the person has scrolled the pane themselves since their last action (a wheel, a swipe, a scroll
+  // key): never yank a page someone moved on purpose.
+  const [reveal, setReveal] = useState(0);
+  const openKey = useRef("");
+  const lastOpen = useRef("");
+  const scrolled = useRef(false);
+  useEffect(() => {
+    const k = openKey.current;
+    if (!k || k === lastOpen.current) return;
+    lastOpen.current = k;
+    if (!scrolled.current) setReveal((r) => r + 1);
+  });
+  useEffect(() => {
+    const pane = paneRef.current?.closest<HTMLElement>(".arena-pane");
+    if (!pane) return;
+    const mark = () => { scrolled.current = true; };
+    const keys = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key) && !(e.target as HTMLElement)?.closest?.("button, input, select, textarea, [role=button]")) mark(); };
+    pane.addEventListener("wheel", mark, { passive: true });
+    pane.addEventListener("touchmove", mark, { passive: true });
+    pane.addEventListener("keydown", keys);
+    return () => { pane.removeEventListener("wheel", mark); pane.removeEventListener("touchmove", mark); pane.removeEventListener("keydown", keys); };
+  });
   if (view && (seen?.id !== view.id || seen?.status !== view.status)) {
-    const reduce = readReducedMotion(browserStore(), typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const reduce = motion.reduced;
     if (finaleFor(seen, view, reduce)) setFinale(view.id);
     else if (view.status === "playing" || seen?.id !== view.id) setFinale(undefined);
     setSeen({ id: view.id, status: view.status });
@@ -135,7 +170,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   useEffect(() => {
     if (!holding) return;
     const end = () => setFinale(undefined);
-    const t = setTimeout(end, FINALE_MAX_MS);
+    const t = setTimeout(end, FINALE_MAX_MS + pace.queue.backlog(typeof performance !== "undefined" ? performance.now() : Date.now()));
     // Any key or press skips to the summary.
     const skip = () => end();
     document.addEventListener("keydown", skip);
@@ -164,8 +199,10 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     const top = Math.max(p.top, 0), bottom = Math.min(p.bottom, window.innerHeight || p.bottom);
     const inView = Math.max(0, Math.min(b.bottom, bottom) - Math.max(b.top, top));
     if (b.height <= 0 || inView / Math.min(b.height, Math.max(1, bottom - top)) >= 0.6) return;
-    const reduce = readReducedMotion(browserStore(), typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
-    board.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    // Round 3 (2026-12-23): at once, never smoothly. A smooth scroll ran on for a few hundred ms after the action, just as
+    // the round began, and slid SKIP away under a finger (arena-pace.mjs ARENA_PACE_ONLY=skip: SKIP's top went 600, 652,
+    // 665 px across one tap, and the click landed on the canvas).
+    board.scrollIntoView({ block: "center", behavior: "auto" });
   }
 
   if (!table) {
@@ -184,6 +221,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     if (busy) return;
     setBusy(what);
     setError(undefined);
+    scrolled.current = false; // my action: from here, a scroll of mine is on purpose again
     try {
       take(await call());
       setHealing(false);
@@ -198,11 +236,28 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
 
   // ---------------------------------------------------------------- playing
   if (arena && (playing || holding)) {
-    const legal = playing ? (options ?? myOptions)(arena, meId) : undefined;
+    // 2026-12-23: while another unit's turn still plays, my turn waits (the server's view is already the truth).
+    const waitRound = playing && pace.holding;
+    const legal = playing && !waitRound ? (options ?? myOptions)(arena, meId) : undefined;
+    openKey.current = legal ? `${arena.id}:${arena.turn?.number ?? 0}` : "";
+    // 2026-12-23: the unit list and LAST MOVES follow what the board has played (never the round's end read ahead of it):
+    // each unit's HP, fall and rise as of the event playing, the log up to it, NOW on the unit acting.
+    const pend = waitRound ? pace.queue.pending() : [];
+    const sofar = pend.length ? (() => {
+      const d = drawnState(arena.units, undefined, pend).units;
+      const upTo = Math.ceil(pend[0].n);
+      return {
+        ...table, arena: {
+          ...arena, log: arena.log.filter((e) => e.n < upTo),
+          units: arena.units.map((u, i) => ({ ...u, hp: d[i].hp, ...(d[i].down ? { down: true as const } : { down: undefined }), ...(d[i].out ? { out: true as const } : { out: undefined }) })),
+          ...(arena.turn && pace.acting !== undefined ? { turn: { ...arena.turn, unit: pace.acting } } : {}),
+        },
+      } as TableView;
+    })() : table;
     const mine = myUnit(arena, meId);
     const turn = arena.turn ?? { unit: -1, number: 0, moved: false };
     const holder = arena.units[turn.unit];
-    const runsTurns = !legal && holder?.side === "hero" && (table.gm ? table.gm.type === "user" && table.gm.id === meId : room.myRole === "owner" || room.myRole === "mod");
+    const runsTurns = !legal && !waitRound && holder?.side === "hero" && (table.gm ? table.gm.type === "user" && table.gm.id === meId : room.myRole === "owner" || room.myRole === "mod");
     const act = async (action: string, target?: number) => {
       await run(action, () => api.arenaAct(tid, { action, ...(target !== undefined ? { target } : {}), expectTurn: turn.number }));
       boardIntoView();
@@ -237,13 +292,18 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       ));
     };
     return (
-      <div className="arena-pane-body" data-arena={holding ? "finale" : "playing"} ref={paneRef}>
+      <div className="arena-pane-body" data-arena={holding ? "finale" : "playing"} ref={paneRef} {...(waitRound ? { "data-round": "playing" } : {})}>
         <h3 className="pix arena-h arena-map-name" data-map={arena.map}>
           {arena.mapName.toUpperCase()}{author && <span className="map-by small"> by {author}</span>}
         </h3>
-        <p className={`arena-strip pix${legal ? " mine" : ""}`} aria-live="polite" data-strip="arena">
-          <span className="strip-wide">{turnStrip(arena, player)}</span>
-          <span className="strip-narrow" aria-hidden="true">{turnStrip(arena, player, true)}</span>
+        <p className={`arena-strip pix${legal ? " mine" : ""}`} aria-live="polite" data-strip="arena" {...(waitRound ? { "data-round": "playing" } : {})}>
+          {waitRound ? (
+            // Said once while the round plays (never each unit: a screen reader would be read a list), then the turn.
+            <span>THE ROUND PLAYS. SKIP (S) JUMPS TO THE END.</span>
+          ) : <>
+            <span className="strip-wide">{turnStrip(arena, player)}</span>
+            <span className="strip-narrow" aria-hidden="true">{turnStrip(arena, player, true)}</span>
+          </>}
           {legal && <b className="your-turn">YOUR TURN</b>}
         </p>
         <BossBar view={arena} {...(mine !== undefined ? { me: mine } : {})} {...(legal ? { legal } : {})} />
@@ -253,7 +313,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           healing={!aiming && healing}
           onMove={(q, r) => run("move", () => api.arenaMove(tid, { to: { q, r }, expectTurn: turn.number }))}
           onTarget={(u) => (aiming ? setAim({ key: aiming.key, turn: turn.number, centre: u }) : act(healing ? "heal" : "attack", u))}
-          finale={holding} onSettled={() => setFinale(undefined)}
+          finale={holding} onSettled={() => setFinale(undefined)} pace={pace} motion={motion} reveal={reveal}
           fullHost={paneRef /* FULL SCREEN takes this pane: the strip and the action buttons come with the board */}
         />
         {error && <p className="form-error arena-error" role="alert">{error}</p>}
@@ -305,6 +365,13 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
             )}
             <Cooling arena={arena} unit={legal.unit} bonusUsed={!legal.bonus} />
           </div>
+        ) : waitRound ? (
+          <div className="arena-actions" role="group" aria-label="The round" data-round-plays>
+            <p className="muted small arena-hint">
+              {pace.acting !== undefined && arena.units[pace.acting] ? `${unitLabel(arena, pace.acting, player)}'s turn.` : "The round plays."}
+              {mine !== undefined && isActive(arena.units[mine]) && arena.turn && arena.turn.unit === mine ? " Yours comes when it ends." : ""}
+            </p>
+          </div>
         ) : legal ? null : (
           <div className="arena-actions" role="group" aria-label="The turn">
             <p className="muted small arena-hint">
@@ -317,8 +384,8 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
             )}
           </div>
         )}
-        <UnitList table={table} player={player} />
-        <LastRolls table={table} />
+        <UnitList table={sofar} player={player} />
+        <LastRolls table={sofar} />
         {canEnd(table, meId, room.myRole) && (
           <div className="arena-end">
             {askEnd ? (

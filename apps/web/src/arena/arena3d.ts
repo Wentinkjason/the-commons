@@ -49,7 +49,7 @@ import {
 } from "./arena3d-math";
 import {
   CAMERA_HOLD_MS, cameraWeight, createAnimQueue, drawnState, effectLight, effectVoxels, flinch, hop, isExchange, kindColour, lunge, riseOf, topple, IMPACT,
-  type AnimEvent, type AnimNow, type DrawnState, type P3,
+  type AnimEvent, type AnimNow, type AnimQueue, type DrawnState, type P3,
 } from "./arena-anim";
 import { figureMesh } from "./arena3d-boss"; // 2026-12-17 (card #8): a figure from its sprite, a boss's from its 32x32 look
 // 2026-12-17 (card #8, the arena bosses): the boss's marks, ground and props (boss3d.ts) and its stage beats' voxels and
@@ -109,6 +109,12 @@ export interface Arena3DOptions {
   onInspect?: (unit: number | undefined, x: number, y: number) => void;
   /** Everything handed to play has played (or was dropped): the finished arena's summary may show (card #23 (4)). */
   onIdle?: () => void;
+  /**
+   * 2026-12-23 (arena-pace.ts, the owner's pacing report): the queue the page owns (the panel pushes each view's events
+   * into it and reads it to hold my turn; FLAT draws it too). Given, show() neither pushes nor clears it (a summon
+   * growing the roster, or this board starting mid-round, no longer drops the round); not given, the board's own.
+   */
+  queue?: AnimQueue;
 }
 /** What is playing (the browser check and the tests read it). */
 export interface Arena3DAnim {
@@ -423,7 +429,8 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
   const drawnAt = new Map<number, { q: number; r: number }>();
   /** The animations (arena-anim.ts): the server's log entries played in order; the final state always wins. */
   let reduced = opts.reducedMotion;
-  const queue = createAnimQueue({ reduced });
+  const external = !!opts.queue;
+  const queue = opts.queue ?? createAnimQueue({ reduced });
   /** What plays this frame (set in draw, read by placeUnits). */
   let animNow: AnimNow | undefined;
   let paused: { kind: AnimEvent["kind"]; t: number; frozen?: AnimNow; frozenAt?: number } | undefined;
@@ -540,6 +547,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       } else if (ev && ev.kind === "blink" && ev.unit === i) fade = 1 - Math.abs(t - 0.5) * 2; // gone at the middle
       else if (ev && ev.kind === "status" && ev.unit === i && ev.look.style === "vanish") fade = vanished ? Math.min(1, t * 1.4) : 1 - t;
       else if (ev && ev.kind === "status" && ev.unit === i) glow = Math.sin(Math.PI * t) * 0.6;
+      else if (ev && ev.kind === "turn" && ev.unit === i) glow = Math.sin(Math.PI * t) * 0.45; // 2026-12-23: its turn comes
       if (ev && (ev.kind === "melee" || ev.kind === "shot" || ev.kind === "hit") && ev.unit === i && ev.target !== i) {
         const dir = towards(i, ev.target);
         if (dir) {
@@ -570,6 +578,12 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
             tilt = new Quaternion().setFromAxisAngle(new Vector3().crossVectors(UP, dir).normalize(), 0.22 * k);
           }
         }
+      } else if (ev && ev.kind === "down" && ev.unit === i && ev.crumble) {
+        // Round 2 (2026-12-23; the owner read every loss of a pet as a one-shot): a crumble on schedule is not a fall. The
+        // bones sink straight down into the floor in a puff of bone dust (effectVoxels), darkening, and are gone after
+        // (the scene has it `out`); a kill topples over and lies there.
+        lift -= t * t * (km.fig.height * VOXEL + BASE_H + 1);
+        tint0 = 0.45 * t;
       } else if (ev && ev.kind === "down" && ev.unit === i) {
         fall = topple(t);
         // Over to the camera's right, about its feet (where it then lies, head to the right).
@@ -1155,11 +1169,12 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     const prev = current;
     const first = !layout || layout.map !== s.map;
     if (first) buildBoard(s.map);
-    // A new map or a different roster: nothing to play (the board is drawn as it is now).
-    if (first || !prev || prev.units.length !== s.units.length) queue.clear();
+    // A new map or a different roster: nothing to play (the board is drawn as it is now). 2026-12-23: with the page's
+    // queue, the page decides (a summon's raise grows the roster mid-round, and must still play).
+    if (!external && (first || !prev || prev.units.length !== s.units.length)) queue.clear();
     current = s;
     // The server's new log entries play in order (a walk hex to hex, a swing, a bolt, a fall); the final state wins.
-    if (!first && prev && events.length) queue.push(events.filter((e) => validEvent(e, s)), performance.now());
+    if (!external && !first && prev && events.length) queue.push(events.filter((e) => validEvent(e, s)), performance.now());
     s.units.forEach((u, i) => drawnAt.set(i, { q: u.q, r: u.r }));
     for (const k of [...drawnAt.keys()]) if (k >= s.units.length) drawnAt.delete(k);
     drawMarks(s);

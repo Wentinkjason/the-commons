@@ -487,6 +487,7 @@ by the API, the web's mock and the web's own check before a request (components/
 | Your file is still being made. Wait for that download to finish | 429 | POST /me/export | person | only if things change under them | in the sentence | 2026-12-22, new (another tab, a double click) |
 | The server is busy making other downloads, try again in a minute | 503 | POST /me/export | person | in ordinary use | in the sentence | 2026-12-22, new |
 | Your password was changed meanwhile. Sign in again with the new one | 409 | POST /me/password | person | only if things change under them | in the sentence |  |
+| You're the only site admin, so your account can't be deleted yet: nobody could run the site after you. Make someone else a site admin first (on the server: npm run make-admin -w apps/api -- <their email>), then delete your account. Nothing was deleted. | 409 | POST /me/delete | person | the site's only admin, on DELETE MY ACCOUNT | in the sentence | 2026-12-23, new (d-20261222-191902; `TERMS_SENTENCES.lastSiteAdmin`; the dialog shows the API's words as they come) |
 
 ### YOUR AGENTS and webhooks
 

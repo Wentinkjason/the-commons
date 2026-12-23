@@ -68,9 +68,15 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   // Rogue's (0 until the owner's word 12/11, "the same mobility as essentially a rogue"): it walks on each activation.
   // The risen skeleton's HP 6 (the brief's 4): Ren's balance pass, 12/9 (it lasted about one turn at 4).
   // Borrow Bones' skeleton HP 4 (1 in Scout's design): the owner's word after the Necro test game, 12/9 14:50 ("Yah").
+  // 2026-12-23 (the owner, BETA Testers: "the necromancer pets are still too weak. They get one-shotted as soon as they're
+  // resurrected, almost 100% of the time"): the skeleton 6 and the risen 10, nothing else changed. The balance run
+  // (ARENA_SEAT=necromancer, 60 games a cell, same seeds): skeletons dying to the first hit they took 35% -> 3%, getting
+  // their second claw 34% -> 57%; the risen's second claw 24% -> 56%; the Necromancer's seat never more than 1 point over
+  // the best other class at any size, and solo 43% to the Knight's 66%. How to tell: test/arena-v2.test.ts "a pet survives
+  // the first hit". Stale when a monster hits harder than 4, or the skeleton's two activations change.
   // It goes down at 0 HP like any unit (no longer to the first blow), after its two claws, or with its caster.
-  skeleton: { name: "Skeleton", role: "raised bones: on its raiser's turns it walks up to 5 hexes to a foe and claws it, then crumbles", hp: 4, speed: 5, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
-  risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
+  skeleton: { name: "Skeleton", role: "raised bones: on its raiser's turns it walks up to 5 hexes to a foe and claws it, then crumbles", hp: 6, speed: 5, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
+  risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 10, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
   // The bosses (2026-12-17, boss.ts; the crew's designs in Game Boss Design, HP for one hero, unless its rule has
   // a soloHp (the Bellfounder), and BOSS_HP_PER_HERO for each hero more: boss.ts bossHp). A phase's or an effect's change is BossRule.stats, read through statsIn. They act last: init is never rolled.
   cairnking: { name: "The Cairn-King", role: "the boss of the Cairn Field: lanes of falling stone, and a charge the cairns can stop", hp: 14, speed: 3, defense: 13, attack: 5, damage: 4, reach: 1, init: 0, attackName: "Maul", attackAction: "maul" },

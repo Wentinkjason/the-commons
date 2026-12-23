@@ -39,6 +39,7 @@ import { isBlankText, reasonText, refuseText } from "../core/text.js";
 import { isDm, announceRemoved } from "../rooms/agents.js";
 import { getRoom, removeSeat, type SeatRemoved } from "../rooms/service.js";
 import { unknownFieldWords, unknownKeysOf } from "../rooms/routes.js";
+import { inviteRef } from "../rooms/invites.js";
 import { announceReleased } from "../boards/release.js";
 import { announceDropped } from "../tabletop/seats.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
@@ -269,7 +270,7 @@ export async function issueSanction(ctx: Ctx, actor: Actor, roomId: string, body
         .returning({ code: invites.code })
       : [];
     await audit(tx, ctx, actor, `room.sanction.${input.kind}`, meta, roomId, `sanction:${row.id}`);
-    for (const r of revoked) await audit(tx, ctx, actor, "invite.revoke", meta, roomId, `invite:${r.code}`);
+    for (const r of revoked) await audit(tx, ctx, actor, "invite.revoke", meta, roomId, inviteRef(r.code));
     const what = open ? "changed" as const : "issued" as const;
     const toPerson = await writeModerationNotices(tx, ctx, actor, [target], { sanctionId: row.id, what, ...(open ? { replaced: open.id } : {}) });
     // The owner hears of every suspension (or ban) a mod does (MC section 2, "Limits on mods").

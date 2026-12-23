@@ -446,14 +446,26 @@ describe("Necromancer: a unit added mid-fight", () => {
   const fallen = (s: ArenaState, ...down: number[]) => { for (const i of down) { s.units[i].down = true; s.units[i].hp = 0; } return s; };
   const last = (s: ArenaState) => s.units.length - 1;
 
-  it("Borrow Bones: a fallen monster within 3 in sight rises as a 4 HP skeleton on its hex and claws a foe next to it at once", () => {
+  // 2026-12-23 (the owner, BETA Testers: "the necromancer pets are still too weak. They get one-shotted as soon as
+  // they're resurrected, almost 100% of the time"): the hardest single blow a regular monster lands (an Ogre's or a Lost
+  // Walker's 4) never downs a pet fresh from its raise, and the risen takes two of them. Measured in the balance run
+  // (ARENA_SEAT=necromancer, 60 games a cell): at 4 HP a third of the skeletons hit died to that first hit and a third
+  // got their second claw; at 6, 3% and 57%. The risen got its second claw 24% of the time at 6 HP, 56% at 10.
+  it("a pet survives the first hit: a fresh skeleton outlasts any regular monster's blow, the risen two of them", () => {
+    const hardest = Math.max(...(["goblin", "ogre", "archer", "walker", "hookman", "cinder"] as const).map((k) => UNIT_STATS[k].damage));
+    expect(hardest).toBe(4);
+    expect(UNIT_STATS.skeleton.hp).toBeGreaterThan(hardest);
+    expect(UNIT_STATS.risen.hp).toBeGreaterThan(2 * hardest);
+  });
+
+  it("Borrow Bones: a fallen monster within 3 in sight rises as a 6 HP skeleton on its hex and claws a foe next to it at once", () => {
     // 0 necromancer, 1 a dead goblin 2 hexes off, 2 a live goblin next to that corpse.
     const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }]), 1);
     expect(legalFor(s)!.abilities.find((a) => a.key === "bones")!.targets).toEqual([1]);
     expect(actHero(s, 0, "bones", 1, dice(15))).toBeNull();
     const k = last(s);
     expect(k).toBe(3);
-    expect(s.units[k]).toMatchObject({ kind: "skeleton", side: "hero", name: "Skeleton", hp: 4, q: H(5, 6).q, r: H(5, 6).r, summon: { by: 0, of: 1, ability: "bones", control: "caster", acts: 1, withCaster: true } });
+    expect(s.units[k]).toMatchObject({ kind: "skeleton", side: "hero", name: "Skeleton", hp: 6, q: H(5, 6).q, r: H(5, 6).r, summon: { by: 0, of: 1, ability: "bones", control: "caster", acts: 1, withCaster: true } });
     expect(s.order).toEqual([0, 1, 2]); // a caster-driven summon has no slot
     expect(s.log[0]).toMatchObject({ t: "summon", unit: 3, by: 0, of: 1, ability: "bones", action: "bones" });
     // Its claw the same turn: +3 against the goblin's 12, 2 damage, the lowest HP foe next to it.
@@ -518,9 +530,10 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(pathCosts(s, 2).has(k)).toBe(false); // the ogre can't enter its hex
   });
 
-  it("it falls at 0 HP (4 HP: a goblin's crit takes it), and crumbles when its caster goes down", () => {
-    // The goblin hits the skeleton (20: a crit), then the necromancer at 1 HP falls to the other goblin.
-    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "goblin", at: H(2, 6) }]), 1);
+  it("it falls at 0 HP (6 HP: an ogre's crit takes it), and crumbles when its caster goes down", () => {
+    // The ogre hits the skeleton (20: a crit, 8), then the necromancer at 1 HP falls to the goblin. (2026-12-23: a goblin's
+    // crit, 4, took it at 4 HP; at 6 it stands.)
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(6, 6) }, { kind: "goblin", at: H(2, 6) }]), 1);
     actHero(s, 0, "bones", 1, dice(1, 20, 20));
     expect(s.log.filter((e) => e.t === "down").map((e) => [e.unit, e.t === "down" && !!e.crumble])).toEqual([[4, false], [0, false]]);
     expect(s.status).toBe("lost");
@@ -540,7 +553,7 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(legalFor(s)!.abilities.find((a) => a.key === "raise")!.targets).toEqual([1]);
     expect(actHero(s, 0, "raise", 1, dice())).toBeNull();
     const k = last(s);
-    expect(s.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Mara", member: mara, hp: 6, summon: { by: 0, of: 1, control: "player", home: 2 } });
+    expect(s.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Mara", member: mara, hp: 10, summon: { by: 0, of: 1, control: "player", home: 2 } });
     expect(s.order).toEqual([0, k, 2]); // right after its caster this round
     expect(currentUnit(s)).toBe(k); // it acts now
     expect(heroOf(s, mara)).toBe(k); // its player plays it (the API's and MCP's own lookup)

@@ -10,6 +10,8 @@
 //      and an accept through the API is 410 in the same words.
 //   5. The member on the phone: + INVITE says the defaults there too; ⋯ > INVITES… lists only their own link, with its
 //      REVOKE 40 px or taller, nothing sideways; they revoke it. The owner at 390 sees both rows, the member's "Revoked by".
+//   Beta checklist item 7 (2026-12-23), in steps 2 and 4: while the join page is open, no API request it sends carries a
+//   Referer (the page's address holds the code: InvitePage's useNoReferrer), and its document says no-referrer.
 // Why: the decision is the owner's, and the flow is his: see the defaults, send a link, see it used, stop it.
 // How: like start-here.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview`
 // take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in temp
@@ -84,7 +86,26 @@ async function browserAt(label, viewport) {
   // Every 401, by method and path: the only one expected is the signed-out GET /me at boot, before sign-up.
   const unauthorized = [];
   page.on("response", (r) => { if (r.status() === 401) unauthorized.push(`${r.request().method()} ${new URL(r.url()).pathname}`); });
-  return { label, browser, page, errors, unauthorized };
+  // Every request with its Referer header (checklist item 7): the join page's must carry none.
+  const sent = [];
+  page.on("request", (r) => sent.push({ method: r.method(), path: new URL(r.url()).pathname, referer: r.headers().referer ?? null }));
+  return { label, browser, page, errors, unauthorized, sent };
+}
+
+/**
+ * Checklist item 7: the join page's API requests from index `from` on carry no Referer, and the document says
+ * no-referrer. Returns how many it looked at (at least the preview's GET /api/v1/invites/<code>).
+ */
+async function noReferrer(P, from, what) {
+  const policy = await P.page.evaluate(() => [...document.querySelectorAll('meta[name="referrer"]')].map((m) => m.content));
+  if (!policy.includes("no-referrer")) throw new Error(`${what}: the join page's referrer policy is ${JSON.stringify(policy)}`);
+  const api = P.sent.slice(from).filter((r) => r.path.startsWith("/api/"));
+  if (!api.some((r) => r.path.startsWith("/api/v1/invites/"))) throw new Error(`${what}: no preview request was seen`);
+  // The code is in the join page's path (/invite/<code>), so a leak from it always names that path. A request the page
+  // before sent can be logged after `from` (12/23: GET /notifications <- "/", once in two runs); it holds no code.
+  const leaked = api.filter((r) => r.referer && new URL(r.referer).pathname !== "/");
+  if (leaked.length) throw new Error(`${what}: requests carried a Referer: ${leaked.map((r) => `${r.method} ${r.path} <- ${r.referer}`).join("; ")}`);
+  return api.length;
 }
 
 async function clickText(page, selector, text) {
@@ -219,10 +240,16 @@ async function realFlow({ base }) {
   // 2. A second person joins with it on a 390 px touch phone.
   const B = await browserAt("phone", { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   await signup(B.page, base, "Blake Member", `blake-${stamp}@example.com`);
+  const bFrom = B.sent.length;
   await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
+  await B.page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("JOIN ROOM")), { timeout: T });
+  const bLooked = await noReferrer(B, bFrom, "phone 390");
+  await B.page.screenshot({ path: join(outDir, "invites-join-390.png") });
   await clickText(B.page, "button", "JOIN ROOM");
   await roomReady(B.page, roomId);
-  log("phone 390: joined with the link");
+  const bLeft = await B.page.evaluate(() => document.querySelectorAll('meta[name="referrer"]').length);
+  if (bLeft !== 0) throw new Error(`the room page still carries ${bLeft} no-referrer tag(s) after the join page closed`);
+  log(`phone 390: ${bLooked} API requests from the join page, none with a Referer; joined with the link; the tag left with the page`);
 
   // 3. The owner's ⚙ > INVITES…: the row, then REVOKE with its confirm.
   await openInvites(A.page, "Room settings");
@@ -251,8 +278,10 @@ async function realFlow({ base }) {
   // 4. A third person is refused, in the expired words.
   const C = await browserAt("late", { width: 1440, height: 900 });
   await signup(C.page, base, "Casey Late", `casey-${stamp}@example.com`);
+  const cFrom = C.sent.length;
   await gotoReady(C.page, link.replace(/^https?:\/\/[^/]+/, base));
   await C.page.waitForFunction((g) => document.querySelector(".box .form-error")?.textContent?.includes(g), { timeout: T }, GONE);
+  log(`third person 1440: ${await noReferrer(C, cFrom, "late 1440")} API requests from the join page, none with a Referer`);
   if (await C.page.evaluate(() => [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("JOIN ROOM")))) {
     throw new Error("the invite page offers JOIN ROOM on a revoked code");
   }

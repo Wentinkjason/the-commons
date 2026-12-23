@@ -20,6 +20,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { invites, roomMemberState, roomSanctions } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { inviteRef } from "../rooms/invites.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { InProcessBus } from "../live/bus.js";
@@ -213,7 +214,7 @@ describe("ban (MC-A2; only the room's owner bans: TG 37223 item 1)", () => {
     expect((await friend.req("POST", `invites/${ownersCode}/accept`)).statusCode).toBe(200);
     const audit = (await w.o.req("GET", `rooms/${w.roomId}/audit?kind=moderation`)).json().entries as { action: string; target: string }[];
     expect(audit.map((x) => x.action).sort()).toEqual(["invite.revoke", "room.sanction.ban"]);
-    expect(audit.find((x) => x.action === "invite.revoke")?.target).toBe(`invite:${theirCode}`);
+    expect(audit.find((x) => x.action === "invite.revoke")?.target).toBe(inviteRef(theirCode));
     expect((await mine(w.a))[0]).toMatchObject({ kind: "ban", canReturn: false, byRole: "owner" });
   });
 

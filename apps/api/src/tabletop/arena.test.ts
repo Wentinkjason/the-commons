@@ -566,7 +566,7 @@ describe("the Necromancer: Raise Ally over REST, the raised player's skeleton ov
     const raised = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "raise", target: 1, expectTurn: before.turn!.number }));
     const a = arenaOf(raised);
     const k = a.units.length - 1;
-    expect(a.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Bolt", member: { type: "agent" }, hp: 6 });
+    expect(a.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Bolt", member: { type: "agent" }, hp: 10 }); // 2026-12-23: 6 before
     expect(a.turn!.unit).toBe(k);
     const read = JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
     expect(read).toMatchObject({ you: k, yourTurn: true });

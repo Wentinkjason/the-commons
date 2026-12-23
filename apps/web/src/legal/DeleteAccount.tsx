@@ -6,6 +6,9 @@
 // How to tell it works: e2e/terms-and-delete.mjs (the dialog at 1440 and 390, the refusal for a wrong word, the account
 // gone end to end; shots delete-dialog-*.png).
 // DOWNLOAD MY DATA (2026-12-22): the section and the dialog both say to download a copy first (DOWNLOAD_FIRST_LINE).
+// 2026-12-23 (d-20261222-191902): a refusal is scrolled into view when it appears. On a 390 px phone the last site
+// admin's sentence came up under the bottom of the screen, pushing DELETE FOR GOOD down with it (terms-and-delete.mjs
+// step 6 measures it on screen).
 // What makes it stale: the rules in DELETE_ACCOUNT_LINES (packages/shared terms.ts) changing with accounts/delete.ts.
 import { DELETE_ACCOUNT_LINES, DELETE_CONFIRM_WORD } from "@commons/shared";
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +29,8 @@ export function DeleteAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const boxRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" }); }, [error]);
   useEffect(() => { if (open) boxRef.current?.focus(); }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -68,7 +73,7 @@ export function DeleteAccount() {
                 onChange={(e) => { setTyped(e.target.value); setError(undefined); }}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!busy) void go(); } }} />
             </label>
-            {error && <div className="form-error" role="alert">{error}</div>}
+            {error && <div ref={errorRef} className="form-error" role="alert">{error}</div>}
             <div className="row">
               <button type="button" className="btn btn-danger pix" disabled={busy || typed !== DELETE_CONFIRM_WORD} onClick={() => void go()}>
                 {busy ? "…" : "DELETE FOR GOOD"}

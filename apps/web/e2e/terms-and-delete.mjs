@@ -9,6 +9,9 @@
 //      AGREE without the tick is refused; ticked, they go on to the room shell, and a reload doesn't ask again.
 //   4. 1440 and 390: no sideways scroll, the controls within the width and 40 px or taller (the checkbox's row).
 //   Shots: terms-signup-{1440,390}.png, terms-gate-{1440,390}.png, terms-page-1440.png.
+//   6. THE LAST SITE ADMIN (2026-12-23, d-20261222-191902): Pat is made the site's only admin while the API is stopped;
+//      her DELETE FOR GOOD at 390 and again at 1440 shows TERMS_SENTENCES.lastSiteAdmin in the dialog, she stays
+//      signed in, and the dialog fits. Shots delete-last-admin-{390,1440}.png.
 // How: like account-security.mjs it binds NO fixed port (the API on a fresh temp PGLITE_DIR, `vite preview`), runs Chrome
 // headless on throwaway profiles, and stops only what it started. The API is restarted once: without the gate (the two
 // existing members), then with it.
@@ -45,6 +48,8 @@ const S = {
   notAgreed: "Tick the box to agree to the House Rules, Terms and Privacy.",
   tooYoung: "Sorry, the Commons is only for people 16 and older.",
   draft: "DRAFT. This page is a draft the site's owner and a lawyer haven't finished. It says what the site does today.",
+  // packages/shared terms.ts TERMS_SENTENCES.lastSiteAdmin, word for word (step 6).
+  lastSiteAdmin: "You're the only site admin, so your account can't be deleted yet: nobody could run the site after you. Make someone else a site admin first (on the server: npm run make-admin -w apps/api -- <their email>), then delete your account. Nothing was deleted.",
 };
 
 const children = [];
@@ -220,6 +225,10 @@ async function realFlow() {
   }
   stopChild(api);
   await sleep(800);
+  // Step 6's site admin: Pat, the only one, written while the API is stopped (PGlite has one writer), as make-admin does.
+  const adminDb = new PGlite(store);
+  await adminDb.query("update users set is_site_admin = true where email = $1", [pat]);
+  await adminDb.close();
   api = startApi({ ...env, TERMS_GATE: "on" });
   const server = await preview({
     root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist },
@@ -390,7 +399,31 @@ async function realFlow() {
   if (await N.page.$(".delete-dialog")) throw new Error("KEEP MY ACCOUNT didn't close the dialog");
   if ((await call(N.page, "GET", "me")).status !== 200) throw new Error("Nell was signed out by KEEP MY ACCOUNT");
   log("390: the delete dialog fits; KEEP MY ACCOUNT closes it and Nell is still here");
-  for (const b of [W, O, N]) {
+
+  // ---- 6. THE LAST SITE ADMIN: Pat (the only admin) is refused in words at 390 and 1440 and stays.
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    await Q.page.setViewport({ width, height });
+    await gotoReady(Q.page, `${base}/profile`);
+    await Q.page.waitForSelector(".acct-delete");
+    await clickText(Q.page, ".acct-delete button", "DELETE MY ACCOUNT");
+    await Q.page.waitForSelector('.delete-dialog[role="dialog"]');
+    await Q.page.type('input[name="deleteConfirm"]', "DELETE");
+    await clickText(Q.page, ".delete-dialog button", "DELETE FOR GOOD");
+    await errorIs(Q.page, ".delete-dialog", S.lastSiteAdmin);
+    // The sentence is where the person is looking: wholly on screen right after the tap, with no scrolling of ours.
+    const seen = await Q.page.$eval(".delete-dialog .form-error", (el) => {
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: innerHeight };
+    });
+    if (seen.top < 0 || seen.bottom > seen.height) throw new Error(`the last admin's refusal is off screen at ${width}: ${JSON.stringify(seen)}`);
+    await Q.page.screenshot({ path: join(outDir, `delete-last-admin-${width}.png`) });
+    await fits(Q.page, `the last admin's refusal at ${width}`, ['input[name="deleteConfirm"]', ".delete-dialog .btn"]);
+    if ((await call(Q.page, "GET", "me")).status !== 200) throw new Error(`the last admin was signed out at ${width}`);
+    await clickText(Q.page, ".delete-dialog button", "KEEP MY ACCOUNT");
+  }
+  if ((await apiLoginStatus(apiPort, pat)) !== 200) throw new Error("the last admin can't sign in after the refusal");
+  log("Pat, the only site admin: DELETE FOR GOOD shows the make-admin sentence at 390 and 1440, she stays signed in");
+  for (const b of [W, O, N, Q]) {
     const errs = b.errors.filter((e) => !/ 4\d\d /.test(e));
     if (errs.length) throw new Error(`${b.label} browser errors:\n${errs.join("\n")}`);
   }

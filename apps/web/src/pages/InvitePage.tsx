@@ -4,8 +4,11 @@
 // back here after (?next=/invite/<code>). It used to bounce to a bare sign-in page that never said you were invited.
 // Repair (2026-12-02, testers): an invite that is used up, expired or unknown says what to do next: who can make a new
 // link and where (components/refusal-help.ts; the API's sentences are unchanged). Signed in or not.
+// Beta checklist item 7 (2026-12-23): while this page is open the document says referrer "no-referrer"
+// (useNoReferrer), so no request it makes carries its address, and so the code, in a Referer header
+// (invite-referrer.test.tsx; e2e/invites.mjs checks the requests in Chrome).
 import { MOD_SENTENCES, type InvitePreview, type MySanction } from "@commons/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -27,6 +30,22 @@ export function outOfInviteRoom(roomId: string, mine: readonly MySanction[], now
   return modRefusalHelp(403, s.kind === "ban" ? MOD_SENTENCES.banned : MOD_SENTENCES.suspendedUntil(s.expiresAt ?? ""));
 }
 
+/**
+ * <meta name="referrer" content="no-referrer"> in the document's head while the calling page is mounted, put back as it
+ * was when it unmounts. A layout effect, so it is in place before any of the page's own effects send a request. Why: the
+ * page's address holds a room invite code (beta checklist item 7); Caddy's strict-origin-when-cross-origin already keeps
+ * the path from other sites, but only where Caddy serves the page, and not from same-origin requests.
+ */
+export function useNoReferrer() {
+  useLayoutEffect(() => {
+    const tag = document.createElement("meta");
+    tag.name = "referrer";
+    tag.content = "no-referrer";
+    document.head.appendChild(tag);
+    return () => tag.remove();
+  }, []);
+}
+
 /** A refused preview or accept, in words that say what to do next; anything else as the API words it. */
 function inviteRefusal(e: unknown, fallback: string): Refusal {
   if (e instanceof ApiRequestError && e.status === 410) return inviteGoneHelp();
@@ -38,6 +57,7 @@ function inviteRefusal(e: unknown, fallback: string): Refusal {
 
 export function InvitePage() {
   const { code = "" } = useParams();
+  useNoReferrer();
   const { me, ready } = useAuth();
   usePageLoadCount("invite");
   const nav = useNavigate();

@@ -7,7 +7,7 @@
 // Who sees what: the room's owner and mods every code in the room, with who revoked one and when; anyone else in the room
 // (a member, or a guest who made codes before a demotion) only the codes they made, a revoked one as `revoked` and no
 // more. Who revokes: the owner and mods any code in the room; anyone their own. A revoke stamps revoked_at and revoked_by
-// (never a delete), writes `invite.revoke` (target `invite:<code>`, as a ban's cancelled codes do: moderation/service.ts),
+// (never a delete), writes `invite.revoke` (target inviteRef(code), as a ban's cancelled codes do: moderation/service.ts),
 // and the code is then refused as used up: accept 410 in the expired words, preview `valid: false`.
 // Order of checks: signed in 401, an agent key 403 (the auth hook: neither route is flagged), a member of the room or 404,
 // a DM 403, then (revoke) the code in THIS room or 404 in the unknown code's words (another room's code is unknown here),
@@ -23,7 +23,8 @@
 // mod), core/lock-order.test.ts, core/route-table.test.ts.
 // What makes it stale: an MCP tool that makes or lists codes (it gets these rules), paging (a room with thousands of
 // codes: today the list is every code in the room), or the invites table gaining its own created_at.
-import { and, asc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { INVITE_SENTENCES as S, type Actor, type Author, type Invite, type InviteStatus } from "@commons/shared";
 import { auditLog, invites, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -51,9 +52,29 @@ function endedWords(status: InviteStatus): string | null {
   return status === "revoked" ? S.alreadyRevoked : status === "used_up" ? S.usedUp : status === "expired" ? S.expired : null;
 }
 
-/** The `invite.create` audit row of each code, matched on its target (indexed: audit_log_target_time). */
+/**
+ * An audit row's name for a room invite code: `invite:sha256:` and the first 32 hex digits of SHA-256(code).
+ * What: every audit writer for a code (make, accept, revoke, a ban's cancelled codes, NO THANKS) puts this in `target`,
+ * never the code. Why: the code is a credential (it lets its holder into a private room) and audit rows are sealed for
+ * good (docs/AUDIT-CHAIN-SPEC.md) and go into every dump (beta checklist item 7, 2026-12-03). A code is 72 random bits
+ * (createInvite), so no one finds it from the hash by trying codes; the hash is unkeyed so SQL can compute it too
+ * (madeRow). Rows written before 2026-12-23 hold `invite:<code>` and are never rewritten: readers match both
+ * (inviteTargets). How to tell it works: rooms/invite-secrecy.test.ts. What makes it stale: shorter or guessable codes
+ * (then a keyed hash), or the invites table gaining an id of its own (then audit that).
+ */
+export function inviteRef(code: string): string {
+  return `invite:sha256:${createHash("sha256").update(code, "utf8").digest("hex").slice(0, 32)}`;
+}
+
+/** Both names a code's audit rows may carry: inviteRef's, and the code itself on rows written before 2026-12-23. */
+export const inviteTargets = (code: string) => [inviteRef(code), `invite:${code}`];
+
+/** The `invite.create` audit row of each code, matched on its target either way (indexed: audit_log_target_time). */
 const madeRow = and(
-  eq(auditLog.roomId, invites.roomId), eq(auditLog.action, "invite.create"), eq(auditLog.target, sql`'invite:' || ${invites.code}`),
+  eq(auditLog.roomId, invites.roomId), eq(auditLog.action, "invite.create"),
+  sql`${auditLog.target} in (
+    'invite:sha256:' || left(encode(sha256(convert_to(${invites.code}, 'UTF8')), 'hex'), 32),
+    'invite:' || ${invites.code})`,
 );
 
 /** A code as the list shows it to the caller: `staff` (the room's owner or a mod) also reads who revoked it and when. */
@@ -161,9 +182,9 @@ export async function revokeInvite(ctx: Ctx, actor: Actor, roomId: string, code:
       if (!again) throw new HttpError(404, S.notFound);
       throw new HttpError(409, endedWords(inviteStatus(again, now)) ?? S.alreadyRevoked);
     }
-    await audit(tx, ctx, actor, "invite.revoke", meta, roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.revoke", meta, roomId, inviteRef(code));
     const [made] = await tx.select({ at: auditLog.at }).from(auditLog).where(and(
-      eq(auditLog.roomId, roomId), eq(auditLog.action, "invite.create"), eq(auditLog.target, `invite:${code}`),
+      eq(auditLog.roomId, roomId), eq(auditLog.action, "invite.create"), inArray(auditLog.target, inviteTargets(code)),
     )).limit(1);
     const staff = isModerator(meNow.role);
     const authors = await loadAuthors(tx, namesIn([row], staff));

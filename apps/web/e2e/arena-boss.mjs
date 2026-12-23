@@ -205,6 +205,12 @@ async function plays(base, keys) {
           await idle(p);
         } else {
           await p.evaluate(() => window.__bossWebLab.play());
+          // 2026-12-23 (the pace, arena/arena-pace.ts): FLAT plays the beat in turn now, as 3D does, so its banner and
+          // landing come when the beat starts in the queue (they came at once before). Wait for that beat, then look
+          // as before; a banner shown before its beat began would have been ahead of the board.
+          const early = await p.evaluate(() => document.querySelector("[data-banner]")?.getAttribute("data-banner") ?? "");
+          await p.waitForFunction(() => { const k = window.__commonsArena?.pace?.().kinds ?? []; return k[0] === "stage" || !k.includes("stage"); }, { timeout: 15_000, polling: 20 });
+          if (early) throw new Error(`play ${key} ${w} flat: the ${early} banner showed before its beat played`);
           await sleep(key.endsWith("land") || key.endsWith("crash") ? 380 : 500);
           const fl = await p.evaluate(() => ({ landing: document.querySelector("[data-landing]")?.getAttribute("data-landing"), banner: document.querySelector("[data-banner]")?.getAttribute("data-banner"), toast: document.querySelector("[data-toast]")?.textContent }));
           if (key.endsWith("-land") && !fl.landing) throw new Error(`play ${key} ${w} flat: no landing drawn`);
@@ -367,6 +373,10 @@ async function start(base) {
   await p.evaluate(() => { localStorage.setItem("commons.arena.view", "flat"); localStorage.setItem("commons.arena.motion", "full"); });
   await p.click(".arena-start button[data-start]");
   await p.waitForSelector(".arena-board", { timeout: T });
+  // 2026-12-23 (the pace): REDUCE MOTION is the panel's now, read when the table's page opens (before START), so the
+  // storage written just above (after the lab's reduce=1 run left "reduce" there) no longer reaches it. As a person
+  // would: if the switch shows reduce, press it off.
+  if ((await p.$eval("[data-motion]", (b) => b.getAttribute("data-motion"))) === "reduce") await p.click("[data-motion]");
   const sent = await p.evaluate(() => window.__commonsMockArena?.lastStart?.());
   if (!sent || sent.boss !== true) throw new Error(`START sent ${JSON.stringify(sent)}: no boss: true`);
   // The engine merged (12/17): the started view carries the boss, waiting for the regulars to fall.
@@ -389,10 +399,18 @@ async function start(base) {
 async function liveBoss(p, w) {
   await p.evaluate(() => {
     window.__commonsMockArena.rest(1);
-    const seen = { status: [], banner: [], toast: [], marks: 0, cue: 0, landing: [], use: 0, max: 0 };
+    const seen = { status: [], banner: [], toast: [], marks: 0, cue: 0, landing: [], use: 0, max: 0, lags: [] };
+    // 2026-12-23 (the pace): when each banner shows against its beat in the board's queue (ms since a boss beat last
+    // started playing; null: none had).
+    let stageAt = null, wasStage = false;
     window.__bossSeen = seen;
     const add = (list, v) => { if (v && list.at(-1) !== v) list.push(v); };
     setInterval(() => {
+      const k0 = window.__commonsArena?.pace?.().kinds?.[0];
+      if (k0 === "stage" && !wasStage) stageAt = Date.now();
+      wasStage = k0 === "stage";
+      const b = document.querySelector("[data-banner]")?.getAttribute("data-banner");
+      if (b && seen.banner.at(-1) !== b) seen.lags.push({ beat: b, lag: stageAt === null ? null : Date.now() - stageAt });
       add(seen.status, document.querySelector("[data-boss-status]")?.getAttribute("data-boss-status"));
       add(seen.banner, document.querySelector("[data-banner]")?.getAttribute("data-banner"));
       add(seen.toast, document.querySelector("[data-toast]")?.textContent);
@@ -455,9 +473,12 @@ async function liveBoss(p, w) {
   const order = s.banner.indexOf("coming") >= 0 && s.banner.indexOf("rise") > s.banner.indexOf("coming");
   const need = [["status up", s.status.includes("up")], ["the coming banner", s.banner.includes("coming")], ["the rise banner after it", order],
     ["a pending mark drawn", s.marks > 0], ["the fall's words", s.banner.includes("fall")], ["won", result === "won"]];
+  // 2026-12-23 (the pace): every banner lands with or after its beat on the board, never ahead of it; the fall with its
+  // blow (within 600 ms); one queued behind another banner (BANNER_READ_MS apart) waits by design and is only logged.
+  for (const x of s.lags) need.push([`the ${x.beat} banner with its beat (${x.lag} ms)`, x.lag !== null && (x.beat !== "fall" || x.lag <= 600)]);
   const missing = need.filter(([, ok]) => !ok).map(([what]) => what);
   if (missing.length) throw new Error(`live boss at ${w}: missing ${missing.join(", ")} (${turns} turns; saw ${JSON.stringify(s)}; result ${result})`);
-  return `a real fight at ${w} in ${turns} of my turns: ${s.status.join(" > ")}; banners ${s.banner.join(", ")}; ${s.marks} hexes marked at most; the MOVE cue on ${s.cue} samples; landings ${s.landing.join(", ") || "none seen"}; USE ${s.use}; won`;
+  return `a real fight at ${w} in ${turns} of my turns: ${s.status.join(" > ")}; banners ${s.banner.join(", ")} (ms after their beat began on the board: ${s.lags.map((x) => `${x.beat} ${x.lag}`).join(", ")}); ${s.marks} hexes marked at most; the MOVE cue on ${s.cue} samples; landings ${s.landing.join(", ") || "none seen"}; USE ${s.use}; won`;
 }
 
 // ---------------------------------------------------------------- run

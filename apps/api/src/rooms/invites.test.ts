@@ -23,6 +23,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { auditLog, invites } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
+import { inviteRef } from "./invites.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 
@@ -257,11 +258,11 @@ describe("M1 REVOKE: POST /rooms/:id/invites/:code/revoke", () => {
     const friend = await person(app, unique("Friend"));
     expect((await friend.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
     expect((await revoke(w.m, w.roomId, code)).statusCode).toBe(200);
-    const rows = await db.select().from(auditLog).where(and(eq(auditLog.action, "invite.revoke"), eq(auditLog.target, `invite:${code}`)));
+    const rows = await db.select().from(auditLog).where(and(eq(auditLog.action, "invite.revoke"), eq(auditLog.target, inviteRef(code))));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actorType: "user", actorId: w.m.id, roomId: w.roomId });
     const moderation = (await w.o.req("GET", `rooms/${w.roomId}/audit?kind=moderation`)).json().entries as { action: string; target: string }[];
-    expect(moderation.filter((x) => x.action === "invite.revoke").map((x) => x.target)).toEqual([`invite:${code}`]);
+    expect(moderation.filter((x) => x.action === "invite.revoke").map((x) => x.target)).toEqual([inviteRef(code)]);
     expect(await preview(code)).toMatchObject({ code, valid: false });
     const late = await person(app, unique("Late"));
     expect(err(await late.req("POST", `invites/${code}/accept`))).toEqual([410, S.gone]);
@@ -277,7 +278,7 @@ describe("M1 REVOKE: POST /rooms/:id/invites/:code/revoke", () => {
     const { code } = await make(w.a, w.roomId);
     const both = await Promise.all([revoke(w.o, w.roomId, code), revoke(w.a, w.roomId, code)]);
     expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409]);
-    expect(await db.select().from(auditLog).where(and(eq(auditLog.action, "invite.revoke"), eq(auditLog.target, `invite:${code}`)))).toHaveLength(1);
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.action, "invite.revoke"), eq(auditLog.target, inviteRef(code))))).toHaveLength(1);
   });
 
   it("a deleted room is 404 on both, and its codes come back untouched with a restore", async () => {

@@ -77,8 +77,9 @@ const byWho = (type: string, id: string): "you" | { agent: string } => (type ===
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 /**
- * An audit row's target as the file shows it. Room invite rows name the invite by its code (`invite:<code>`, rooms/
- * service.ts and others): the code is a key to the room, so it is withheld. Every other target is ids and enum words.
+ * An audit row's target as the file shows it. Room invite rows written before 2026-12-23 name the invite by its code
+ * (`invite:<code>`): the code is a key to the room, so it is withheld; newer rows hold a hash (rooms/invites.ts
+ * inviteRef), withheld the same way since it means nothing to a reader. Every other target is ids and enum words.
  */
 export function auditTarget(target: string | null): string | null {
   return target?.startsWith("invite:") ? "invite:(code withheld)" : target;

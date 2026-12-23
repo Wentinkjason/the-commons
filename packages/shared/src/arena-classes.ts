@@ -624,11 +624,12 @@ const NECROMANCER: HeroClass = {
   abilities: [
     {
       // Scout's, changed 12/9: the skeleton swings the turn it is raised (on the raise), and once more at the end of the
-      // Necromancer's next turn, then crumbles; or sooner, at 0 HP or when the Necromancer goes down. HP 4 (1 in Scout's
+      // Necromancer's next turn, then crumbles; or sooner, at 0 HP or when the Necromancer goes down. HP 6 since 2026-12-23
+      // (the owner: "one-shotted as soon as they're resurrected"; units.ts has the numbers); before that HP 4 (1 in Scout's
       // design; the owner's word after the Necro test game, 12/9 14:50).
       // 2026-12-11 (the owner): any turn a body is in reach, no uses, no cap; a body comes back once (corpses).
       key: "bones", name: "Borrow Bones", kind: "action", nums: { range: 3, acts: 1 },
-      words: "any turn, raise a fallen monster within 3 in sight as a skeleton on its hex (4 HP, defence 11, speed 5, Claw +3 for 2): now and at the end of your next turn it walks up to 5 hexes toward the nearest foe it can reach and claws a foe next to it, then crumbles. Each body rises once",
+      words: "any turn, raise a fallen monster within 3 in sight as a skeleton on its hex (6 HP, defence 11, speed 5, Claw +3 for 2): now and at the end of your next turn it walks up to 5 hexes toward the nearest foe it can reach and claws a foe next to it, then crumbles. Each body rises once",
       targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side === "hero" ? "monster" : "hero"),
       run(api, s, me, t, n) {
         const k = api.summon(s, { kind: "skeleton", by: me, of: t!, ability: "bones", control: "caster", acts: n.acts, withCaster: true });
@@ -638,7 +639,7 @@ const NECROMANCER: HeroClass = {
     {
       // The owner's (12/9): a fallen friend back as a skeleton its own player plays, Jump and Claw only.
       key: "raise", name: "Raise Ally", kind: "action", uses: 1, nums: { range: 3 },
-      words: "once a fight, a fallen hero within 3 in sight rises on its hex as a skeleton its own player plays (6 HP, defence 11, Jump 3, Claw +3 for 2) until destroyed",
+      words: "once a fight, a fallen hero within 3 in sight rises on its hex as a skeleton its own player plays (10 HP, defence 11, Jump 3, Claw +3 for 2) until destroyed",
       targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side),
       run(api, s, me, t) {
         const fallen = s.units[t!];

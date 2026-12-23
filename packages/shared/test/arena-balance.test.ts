@@ -157,6 +157,10 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
 // other classes, without the rotation's mix in the way. With ARENA_SEAT=warden it also counts, a Warden game:
 // resurrections cast and how the risen did afterwards, the damage Bubble absorbed, and the hits Guard took.
 //   ARENA_BALANCE=200 ARENA_SEAT=warden npx vitest run test/arena-balance.test.ts   (in packages/shared)
+// 2026-12-23 (the owner, BETA Testers 08:31: "the necromancer pets are still too weak. They get one-shotted as soon as
+// they're resurrected, almost 100% of the time"): with ARENA_SEAT=necromancer it also follows every pet it raised, a
+// kind (Borrow Bones' skeleton, Raise Ally's risen): how many took a hit, died to the first hit they took, got a second
+// claw, were destroyed before it (or crumbled first), and the damage they dealt to monsters.
 const SEAT = process.env.ARENA_SEAT as HeroKind | undefined;
 describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE games a cell, ARENA_SEAT the class)", () => {
   it("paired: the same games with each class in the one seat", () => {
@@ -165,6 +169,9 @@ describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE gam
     const wins: Record<number, Record<string, number>> = {};
     const per: Record<number, number> = {};
     const w = { games: 0, rezzes: 0, rezStood: 0, rezRounds: 0, rezSwings: 0, rezDealt: 0, bubbles: 0, absorbed: 0, guards: 0, guardHits: 0, guardDamage: 0, guardDowns: 0 };
+    type PetTally = { raised: number; hit: number; firstHitKilled: number; second: number; killedBefore: number; crumbledBefore: number; swings: number; landed: number; dealt: number };
+    const petTally = (): PetTally => ({ raised: 0, hit: 0, firstHitKilled: 0, second: 0, killedBefore: 0, crumbledBefore: 0, swings: 0, landed: 0, dealt: 0 });
+    const pets: Record<string, PetTally> = { bones: petTally(), raise: petTally() };
     for (const key of ARENA_MAP_KEYS) {
       for (const n of sizes) {
         for (let g = 0; g < GAMES; g++) {
@@ -177,12 +184,25 @@ describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE gam
             const draw = seeded(1000 + 7 * g + n);
             const s = startArena(party, draw, key);
             const watch = x === "warden";
+            const watchPets = x === "necromancer" && SEAT === "necromancer";
+            const mine = new Map<number, { ability: string; hits: number; swings: number; landed: number; dealt: number; killed: boolean; crumbled: boolean }>();
             const rez: { unit: number; round: number }[] = [];
             let seen = 0;
             const count = () => {
               for (const e of s.log) {
                 if (e.n <= seen) continue;
                 seen = e.n;
+                if (watchPets) {
+                  if (e.t === "summon") mine.set(e.unit, { ability: e.ability, hits: 0, swings: 0, landed: 0, dealt: 0, killed: false, crumbled: false });
+                  if (e.t === "attack") {
+                    const landed = e.outcome === "hit" || e.outcome === "crit";
+                    const by = mine.get(e.unit);
+                    if (by) { by.swings++; if (landed) { by.landed++; if (s.units[e.target]?.side === "monster") by.dealt += e.amount; } }
+                    const on = mine.get(e.target);
+                    if (on && landed && !on.killed) { on.hits++; if (e.hp <= 0) on.killed = true; }
+                  }
+                  if (e.t === "down" && e.crumble && mine.get(e.unit)) mine.get(e.unit)!.crumbled = true;
+                }
                 if (!watch) continue;
                 if (e.t === "rise") { w.rezzes++; rez.push({ unit: e.unit, round: e.round }); }
                 if (e.t === "ability" && e.ability === "bubble") w.bubbles++;
@@ -197,6 +217,15 @@ describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE gam
             count();
             for (let guard = 0; s.status === "playing" && guard < 1000; guard++) { playBotTurn(s, draw); count(); }
             expect(s.status).not.toBe("playing");
+            for (const p of mine.values()) {
+              const t = pets[p.ability] ?? (pets[p.ability] = petTally());
+              t.raised++; t.swings += p.swings; t.landed += p.landed; t.dealt += p.dealt;
+              if (p.hits) t.hit++;
+              if (p.killed && p.hits === 1) t.firstHitKilled++;
+              if (p.swings >= 2) t.second++;
+              else if (p.killed) t.killedBefore++;
+              else if (p.crumbled) t.crumbledBefore++;
+            }
             if (watch) {
               w.games++;
               for (const r of rez) { if (isActive(s.units[r.unit])) w.rezStood++; w.rezRounds += s.round - r.round; }
@@ -211,6 +240,22 @@ describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE gam
     const out: string[] = [`One seat, every class in it (${GAMES} games a map and party size; the other seats and the seed the same; ${SEAT} marked):`, ""];
     out.push(`| Heroes | ${ARENA_HEROES.map((k) => (k === SEAT ? `**${k}**` : k)).join(" | ")} |`, `|---|${ARENA_HEROES.map(() => "---").join("|")}|`);
     for (const n of sizes) out.push(`| ${n} | ${ARENA_HEROES.map((k) => pct((wins[n][k] ?? 0) / per[n])).join(" | ")} |`);
+    if (SEAT === "necromancer") {
+      const others = ARENA_HEROES.filter((k) => k !== SEAT);
+      out.push("", "The Necromancer's seat against the others (points; the guard: at most about 5 over, and solo not past the Knight):", "",
+        "| Heroes | Necromancer | Best other | Mean of others | Over the best | Over the mean |", "|---|---|---|---|---|---|");
+      for (const n of sizes) {
+        const r = (k: string) => (wins[n][k] ?? 0) / per[n];
+        const best = Math.max(...others.map(r)), mean = others.reduce((a, k) => a + r(k), 0) / others.length;
+        out.push(`| ${n} | ${pct(r(SEAT))} | ${pct(best)} | ${pct(mean)} | ${Math.round(100 * (r(SEAT) - best))} | ${Math.round(100 * (r(SEAT) - mean))} |`);
+      }
+      out.push("", "Its pets (every map and size; of those raised):", "", "| Pet | Raised | Took a hit | Died to the first hit taken (of those hit) | Got a second claw | Destroyed before it | Crumbled before it | Claws landed / swung | Damage to monsters each |", "|---|---|---|---|---|---|---|---|---|");
+      for (const [k, t] of Object.entries(pets)) {
+        if (!t.raised) continue;
+        const of = (v: number, d: number) => (d ? `${pct(v / d)}` : "-");
+        out.push(`| ${k === "bones" ? "Borrow Bones skeleton" : "Raise Ally risen"} | ${t.raised} | ${of(t.hit, t.raised)} | ${of(t.firstHitKilled, t.hit)} | ${of(t.second, t.raised)} | ${of(t.killedBefore, t.raised)} | ${of(t.crumbledBefore, t.raised)} | ${t.landed} / ${t.swings} | ${(t.dealt / t.raised).toFixed(2)} |`);
+      }
+    }
     if (SEAT === "warden") {
       const a = (v: number) => (w.games ? (v / w.games).toFixed(2) : "0");
       out.push("", `The Warden, a game (${w.games} games): Resurrections ${a(w.rezzes)}; of the ${w.rezzes} risen, ${w.rezStood} still standing at the end (${w.rezzes ? pct(w.rezStood / w.rezzes) : "-"}), ${w.rezzes ? (w.rezRounds / w.rezzes).toFixed(1) : 0} rounds lived on, ${w.rezSwings} swings and ${w.rezDealt} damage to monsters after rising.`);

@@ -76,6 +76,9 @@ Postgres they also run beside it; docs/DEPLOY.md step 10):
 - `npm run revoke-admin -w apps/api -- <email>` takes it away. It refuses the last site admin ("... is the last site
   admin. Without one, nobody can open the admin pages until make-admin is run here again. Nothing was changed. To take
   it away anyway, add --last."); `--last` does it anyway.
+- DELETE MY ACCOUNT refuses the last site admin the same way (2026-12-23, d-20261222-191902): the dialog says to make
+  someone else a site admin first and names the make-admin command; nothing is deleted, and an
+  `account.delete.last_admin` audit row records the try. With two or more admins, any of them may delete their account.
 
 **What a revoke does to someone signed in.** Nothing is ended: they stay signed in as an ordinary member. Every admin
 route reads the flag from the database on each request (and a write reads it again once its body is in), so their very

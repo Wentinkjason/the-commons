@@ -192,6 +192,13 @@
 .arena-tools button:disabled { opacity: .5; cursor: default; }
 .arena-tools .tool { border: 2px solid var(--line); }
 .arena-tools .tool[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+/* Round 2 (the lead, 2026-12-23: the 3D tools took two rows at 1440, the second row over the board's top once the pane
+   scrolled): from 1024 the buttons' sides and the gaps are tighter so 3D | FLAT, FROM ABOVE, REDUCE MOTION, EXPAND and
+   FULL SCREEN fit one row in the 528 px pane; every control stays 44 px tall. e2e/arena-pace.mjs logs the rows. */
+@media (min-width: 1024px) {
+  .arena-tools { gap: 6px; }
+  .arena-tools button { padding: 0 5px; min-width: 44px; }
+}
 .arena-note { margin: 0; }
 .arena3d { position: relative; width: 100%; aspect-ratio: 16 / 10; max-height: 72vh; border: 2px solid var(--line); background: #10142f; overflow: hidden; }
 @media (max-width: 760px) { .arena3d { aspect-ratio: 4 / 5; max-height: 66vh; } }
@@ -302,3 +309,32 @@
 /* Account identity at a seat, separate from the character whenever the names differ. */
 .namecard-btn.arena-seat-profile { min-block-size: 44px; max-inline-size: 100%; overflow-wrap: anywhere; }
 .namecard-btn.arena-seat-profile:hover, .namecard-btn.arena-seat-profile:focus-visible { text-decoration: underline; }
+
+/* 2026-12-23, THE PACE (arena-pace.ts; the owner: "so that you can actually see the other players making turns and
+   moving"): over the board while another unit's turn plays, whose turn it is and SKIP; FLAT's blow on its way and its
+   number rising off the target. */
+/* At the board's bottom edge: its top runs under the sticky tools row once the pane scrolls (the first browser run). */
+.arena-acting { position: fixed; left: 8px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 22; /* round 3: fixed, see ArenaBoard barAt */ display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px);
+  padding: 4px 4px 4px 12px; border: 2px solid var(--accent); background: var(--panel); /* opaque: the accent on it is 6.5:1 */ }
+.arena-acting .arena-fast { min-height: 44px; min-width: 56px; padding: 0 8px; color: var(--cream); }
+.arena-acting .arena-fast[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+/* Round 3 (2026-12-23): the name a fixed width and the buttons never shrinking, so FAST and SKIP stay put as the name
+   changes from unit to unit (a longer name slid SKIP 55 px right under a finger mid-tap). */
+.arena-acting-name { flex: 0 0 auto; width: 190px; font-size: 10px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arena-acting > button { flex: none; }
+/* Round 4 (2026-12-23, a 390 x 560 window): while a round plays the pane has room under its last control for the fixed
+   bar, so END THE ARENA (the last thing in the pane) can always be scrolled clear of it and pressed. */
+.arena-pane-body[data-round="playing"] { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 761px) { .arena-acting-name { width: 240px; } }
+.arena-acting .arena-skip { min-height: 44px; min-width: 64px; }
+.arena-pane-body:fullscreen .arena-acting, .arena-board:fullscreen .arena-acting { left: 16px; }
+.hexmap .fx-num { font: 12px/1 var(--font-pix); paint-order: stroke; stroke: #14101c; stroke-width: 3px; fill: #ffd27a; pointer-events: none; }
+.hexmap .fx-num.crit { fill: #ff8a3d; font-size: 14px; }
+.hexmap .fx-num.miss { fill: #b9bdd6; }
+.hexmap .fx-num.heal { fill: #9dffb0; }
+.hexmap .fx-missile { stroke: #fff; stroke-width: 1.5; pointer-events: none; }
+.hexmap .fx-beam { stroke-linecap: round; opacity: .85; pointer-events: none; }
+.hexmap .fx-area { fill: none; stroke-width: 3; pointer-events: none; }
+.hexmap .fx-num.crumble { fill: #e8e2cf; }
+.hexmap .fx-num.kill { fill: #ff5a6e; }
+.arena-last .log-crumble { color: var(--dim); font-style: italic; }

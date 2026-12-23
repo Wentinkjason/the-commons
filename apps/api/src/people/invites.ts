@@ -21,7 +21,7 @@
 // one-use race are the code path's own. It is never listed with the room's links (rooms/invites.ts listInvites).
 // Room privacy: the person invited sees the room's name and who invited them, never its members, messages or
 // description (the preview of a person-locked code leaves the description out).
-// Audit: `invite.person` (room, target `user:<id>`) and `invite.decline` (room, target `invite:<code>`): neither is in a
+// Audit: `invite.person` (room, target `user:<id>`) and `invite.decline` (room, target inviteRef(code), rooms/invites.ts): neither is in a
 // room's audit view (audit/service.ts ROOM_ACTIONS), so a room's owner doesn't read who was asked or who said no.
 // Why: the first human member made a room and couldn't get its link to his father; now he picks him from PEOPLE.
 // How to tell it works: people/invites.test.ts.
@@ -43,7 +43,7 @@ import { settleInviteNotices } from "./settle.js";
 import { assertNotMuted } from "../core/access.js";
 import { RateLimitError } from "../core/limits.js";
 import { isDm } from "../rooms/agents.js";
-import { inviteStatus } from "../rooms/invites.js";
+import { inviteRef, inviteStatus } from "../rooms/invites.js";
 import { addressMembers } from "../notifications/write.js";
 import { baseView, publishCreated, registerNotificationView, type NotificationRow, type NotificationViewBuilder } from "../notifications/service.js";
 import { canFind, findPeople } from "./service.js";
@@ -182,7 +182,7 @@ export async function declinePersonInvite(ctx: Ctx, actor: Actor, code: string, 
     const at = stamp(ctx);
     await tx.update(invites).set({ declinedAt: at, revokedAt: at, revokedBy: actor.id }).where(eq(invites.code, code));
     await settleInviteNotices(tx, ctx, code);
-    await audit(tx, ctx, actor, "invite.decline", meta, inv.roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.decline", meta, inv.roomId, inviteRef(code));
   });
 }
 
